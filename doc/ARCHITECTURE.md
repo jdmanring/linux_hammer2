@@ -100,6 +100,25 @@ two disagree.
 | an element on another host | `hammer2_remote_xop()` sends an operation to the peer and feeds its answer to the quorum; `hammer2_remote_rcvmsg()` is where the reader thread hands over a frame the peer sent | `hammer2_remote.c` |
 | the lease | `hammer2_lease_elect()`, called by `hammer2_get_tree()` and `hammer2_reconfigure()`, whose one attempt is `hammer2_lease_elect_once()`; `hammer2_lease_grant()`, the voter's answer; `hammer2_lease_ack_wait()`, called by `hammer2_vop_fsync()` and `hammer2_sync_fs()`; `hammer2_lease_down()`, the test for a lost term | `hammer2_remote.c` |
 
+### Small calls you meet everywhere
+
+These have many callers, and somebody who reads the code for the first time stops at
+each. Most have a comment above them with the detail.
+
+| call | what it does, and when you need it |
+|---|---|
+| `hammer2_voldata_lock()`, `hammer2_voldata_unlock()` | hold the volume header in memory, the rows of a cluster included. Its place in the order of locks is [below](#the-order) |
+| `hammer2_xop_gdata()`, `hammer2_xop_pdata()` | the bytes of the block an operation found, and their release. Between the two the buffer stays; after the second, do not read the pointer |
+| `hammer2_dev_is_conn()` | true for the device that stands for a host at the other end of a link. It has no disk under it, so ask before anything that reads or writes the disk |
+| `hammer2_remote_dev_ref()`, `hammer2_remote_dev_drop()` | count such a device, which is freed at the last drop |
+| `hammer2_chain_setflush()` | marks the way from a changed block up to its inode or volume root, so that the next commit finds it. The commit does not see a change without it |
+| `hammer2_chain_delete()` | takes one block out of its parent. It does not go down into what the block holds |
+| `hammer2_pfs_memory_wait()` | stops a caller while too many changed inodes or blocks wait for a commit. The calls that make, remove or change files use it |
+| `hammer2_pfs_wbegin()`, `hammer2_pfs_wend()` | count in and out a writer that the kernel does not know of, the synchronization thread for example, so that a freeze waits for it. `EBUSY` means that the volume is frozen |
+| `hammer2_nofs_enter()` | every lock of the type `hammer2_mtx` enters it, and the unlock leaves it. An allocation made in between may not call back into a file system |
+| `hammer2_folio_big()` | true for a page-cache folio of several blocks, each of which is read and written by an operation of its own |
+| `hammer2_debug_hold()` | the wait behind every `..._hold_ms` of [PARAMETERS_DEBUG.md](PARAMETERS_DEBUG.md) |
+
 ## The rule the whole port turns on
 
 The filesystem core is DragonFly's and is kept readable as DragonFly's. The
@@ -219,11 +238,39 @@ stops them while it holds the lock. Each initializer is a macro with
 its own static key, so lockdep classes these locks by call site; the
 comments in `hammer2_os.h` have both reasons.
 
-No page states one order across the three families. A note states an
-order where a change depended on one, as `doc/README.porting.md` does
-for `s_umount`, `hammer2_mntlk` and `bulklk` in "The synchronization
-pass reads a snapshot", and the debug kernel's lockdep reads the
-orders a fleet run takes.
+### The order
+
+Take locks from the top of this table down. While you hold one, never wait for
+one above it: use the `tryex` form, and give up or start again if it is refused.
+
+| | lock | covers |
+|---|---|---|
+| 1 | `s_umount`, the VFS's | a mount, a remount, an unmount, a `sync` |
+| 2 | `hammer2_mntlk` | the lists of devices and PFSes |
+| 3 | `bulklk` of the device | a bulkfree or a snapshot |
+| 4 | `fsync_lock` of the PFS | one commit of `fsync` at a time |
+| 5 | the VFS's locks of the directory, then of the file | the operation the VFS called |
+| 6 | a transaction, `hammer2_trans_init()` | a wait and not a lock, so lockdep does not see it |
+| 7 | the inode, `hammer2_inode_lock()` | its settings and its cluster |
+| 8 | `xop_sem` of every inode the XOP names, in the order of their addresses | the order of changes to one inode |
+| 9 | chains of the file tree, `hammer2_chain_lock()`, the parent before the child, each with its `diolk` | the block tree and its data |
+| 10 | chains of the freemap, the same way | which blocks are free |
+| 11 | the block cache: the lock of the hash, then the one of the block (`hammer2_io_t`) | blocks of the device |
+| 12 | `vollk`, `trans_lock` and every `hammer2_spin_*` | one field or list each; no other lock of this table is taken under them |
+
+Of two chain spins (`core.spin`) the child's comes first. `hammer2_mntlk` is not
+held while an `fsync` commits.
+
+The order was read from `/proc/lockdep` of debug kernels that had run the
+write, rename and crash tests: every pair of these locks that they took
+agrees with it. The place of `bulklk` is from
+[README.porting.md](README.porting.md), "The synchronization pass reads a
+snapshot", since those tests take no snapshot.
+
+To check a change, run its test on the debug kernel. A report of `possible
+circular locking dependency` names the two places. Lockdep cannot see two
+things: a wait for a transaction, and two locks of one class, which is why
+chains carry their level.
 
 ## Build knobs
 

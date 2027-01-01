@@ -4,7 +4,7 @@
 
 Why this exists
 ---------------
-`research/hammer2-linux/HAMMER2_LINUX_PORT_PLAN.md` puts three readings in
+`doc/research/HAMMER2_LINUX_PORT_PLAN.md` puts three readings in
 H1's first week, before any estimate is written. This is the first: the
 per-site audit of the spin regions, asking whether Linux may use a
 `rw_semaphore` (sleepable, the plan's default) at every site or must use a

@@ -260,7 +260,7 @@ else
 	echo "            different one moves the counts on unchanged code."
 	echo "            If the change is deliberate, update"
 	echo "            doc/checkpatch-baseline.txt, including its first"
-	echo "            line, and say why in doc/README.kernel-style.md."
+	echo "            line, and say why in a comment there."
 	# An unestablished version is only disqualifying on a diff. An
 	# unchanged set is unchanged whatever produced it, so this never
 	# turns a green into COULD-NOT-RUN. A set that moved cannot be

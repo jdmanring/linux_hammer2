@@ -12,7 +12,7 @@
 # without keeping the images.
 #
 # The seed is not made here. It is a small volume formatted by newfs_hammer2
-# and populated through the write path; doc/README.testing.md has the
+# and populated through the write path; doc/README.harnesses.md has the
 # procedure. The mutator samples until it hits
 # a byte that is not zero, so a 64 MiB image that is mostly empty does not
 # absorb the hits.

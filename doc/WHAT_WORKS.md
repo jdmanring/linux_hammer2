@@ -34,7 +34,7 @@ init on an otherwise empty volume, once, on a guest.
 
 At a glance, on a kernel of 7.4 or newer:
 
-**Works, on one machine**
+### Works, on one machine
 
 - a volume mounted read-write by PFS label, and one across two disks
 - read, write, `mmap` and exec; `SEEK_DATA`, `SEEK_HOLE` and `FIEMAP`, so a
@@ -45,14 +45,14 @@ At a glance, on a kernel of 7.4 or newer:
 - recovery after a crash, to the same tree the FreeBSD port recovers
 - `fsfreeze`, and an export through `nfsd`
 
-**Works, with a caution**
+### Works, with a caution
 
 - A full volume refuses further writes and keeps every accepted file whole.
   Read "A full volume" below before filling one.
 - A Nix closure of two hundred thousand files was copied in and read back
   identical on a 4 GiB guest, with four writers.
 
-**New: a cluster**
+### New: a cluster
 
 - On one machine, a SLAVE PFS on a second disk is kept in step with its
   MASTER, and two MASTERs on two disks answer by quorum.
@@ -71,7 +71,7 @@ At a glance, on a kernel of 7.4 or newer:
 [STATUS_SNAPSHOT.md](STATUS_SNAPSHOT.md) has each of these with the version
 that brought it and the error it answers.
 
-**Not yet**
+### Not yet
 
 - a package
 - any write to a volume that is not a scratch image
@@ -158,38 +158,33 @@ than about a shared bug.
 
 ## What the kernel must have
 
-+ Linux 7.4 or newer, enforced by an `#error`. The floor is the kernel
-  of record: one tree, the version `script/test-syntax.sh` pins as
-  `KERNEL_REF` and refuses to report a pass against anything else, and
-  the two move together when a release ships. There is no conditional
-  compilation on the kernel version in the tree. 7.4 shipped on
-  2026-12-20 and the floor moved to it in 1.0.169. **1.0.168 is the last
-  version that builds against 7.3**, and under `doc/RELEASE_POLICY.md`
-  it takes no fixes: a 7.3 kernel, still an ordinary stable series on
-  kernel.org, runs 1.0.168 or moves to 7.4. 7.3 had been chosen on the
-  expectation that it would be the next longterm series, which kernel.org
-  never listed it as. What 7.4 changed for the port is one signature, the
-  `const struct mnt_idmap *` its inode operations take, and nothing 7.4
-  adds is taken up; `doc/history/verification-record.md` has the reading
-  of the 7.3 to 7.4 changes against the paths the port calls. Below 7.3,
-  two VFS changes block the build as well: the shared block device open
-  that lets several PFSes on one device be mounted, and the `create`
-  operation's signature. Older
-  kernels are not blocked by anything deeper: measured from below, 6.18
-  needed two compatibility conditionals in September and seven in
-  October, as the port took up what 6.19 to 7.3 added, and 6.15 is where
-  the block layer first holds a 64 KiB folio. While development
-  continues the kernel of record is the only kernel supported. Once it is
-  complete, the module gains compatibility shims for the last few
-  longterm kernels, and that is all the backward compatibility it will
-  carry; `doc/README.roadmap.md` records the ruling and the list
+**Linux 7.4 or newer.** The build stops on an older one (`#error`). 7.4 is the
+kernel of record, the one version that every test runs on, and it is the only
+one supported while development goes on. Nothing in the source depends on the
+kernel's version.
 
-+ kernel headers for the running kernel
+- 1.0.168 is the last version that builds on 7.3. It gets no fixes
+  ([RELEASE_POLICY.md](RELEASE_POLICY.md)), so a 7.3 kernel runs 1.0.168 or
+  moves to 7.4.
+- 7.4 changed one thing for the port, the `const struct mnt_idmap *` that its
+  inode operations take. `doc/history/verification-record.md` has the reading
+  of the other changes.
+- Below 7.3 two more things stop the build: the shared open of a block device,
+  which lets several PFSes on one device be mounted, and the signature of
+  `create`.
+- 6.15 is the first kernel whose block layer holds a folio of 64 KiB.
 
-+ `CONFIG_TRANSPARENT_HUGEPAGE`, without which the block layer caps the
+Once the driver is complete it gets support for the last few longterm kernels.
+[README.roadmap.md](README.roadmap.md) has the list.
+
+**These too:**
+
+- kernel headers for the running kernel
+
+- `CONFIG_TRANSPARENT_HUGEPAGE`, without which the block layer caps the
   block size below HAMMER2's 64KB physical buffer
 
-+ `CONFIG_LZ4_COMPRESS`, `CONFIG_LZ4_DECOMPRESS`, `CONFIG_ZLIB_DEFLATE`,
+- `CONFIG_LZ4_COMPRESS`, `CONFIG_LZ4_DECOMPRESS`, `CONFIG_ZLIB_DEFLATE`,
   `CONFIG_ZLIB_INFLATE` and `CONFIG_XXHASH`, built in or as modules: the
   codecs HAMMER2 compresses and decompresses with and the digest in every
   blockref. Distribution kernels carry all five; a `defconfig` leaves the
@@ -198,10 +193,10 @@ than about a shared bug.
   module then needs `lz4hc_compress`, which `modprobe` loads and `insmod`
   does not
 
-+ `CONFIG_CRC32` and `CONFIG_CRYPTO_LIB_SHA256`, for the `crc32c` and
+- `CONFIG_CRC32` and `CONFIG_CRYPTO_LIB_SHA256`, for the `crc32c` and
   SHA-256 the module imports
 
-+ userland from [hammer2-utils](https://github.com/kusumi/hammer2-utils),
+- userland from [hammer2-utils](https://github.com/kusumi/hammer2-utils),
   which already supports Linux
 
 ## Build switches

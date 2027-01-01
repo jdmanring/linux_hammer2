@@ -10,11 +10,12 @@ script, what each proves, and the guest kernels' configuration.
   `script/test-syntax.sh` pins as `KERNEL_REF`, configured with the
   options `doc/PACKAGING_NOTES.md` lists.
 - `make`, `gcc`, `clang`, `git`, `bash`, `dash`, `busybox`, `vale`,
-  `python3`, `perl` (for `test-checkpatch.sh`), and for the fleet
+  `python3`, `sparse`, the xxHash library with its headers, `perl` (for
+  `test-checkpatch.sh`), and for the fleet
   `qemu`, `libvirt` (`virsh`) and `ssh`.
-- For `test-provenance.sh`, clones of the origin trees its rows name;
-  without one, a row claiming a byte-for-byte carry reports
-  COULD-NOT-RUN.
+- For `test-provenance.sh`, a clone of DragonFly BSD in the folder that
+  `H2_CLONE_DIR` names. It compares the design document here with the original,
+  and says COULD-NOT-RUN without one.
 - [hammer2-utils](https://github.com/kusumi/hammer2-utils) built, for
   `newfs_hammer2`, `hammer2` and `fsck_hammer2`.
 
@@ -63,10 +64,10 @@ document lists) drive libvirt guests over ssh as root:
   the relay as its `--delay-max`, `--loss` and `--dup`.
 - `H2_FIXTURE_START=1` lets a gate start a guest that is off;
   `H2_FIXTURE_DIR` is where images and kept reports go.
-- Each script builds the module itself against `KDIR`, which must be the
-  tree of the kernel the guest booted, and copies it in. Two do not:
-  `hpanic-contain.sh` takes a built module in `H2_KO`, and
-  `dfly-enospc.sh` runs on the DragonFly guest alone.
+- `KDIR` must be the tree of the kernel that the guest booted. Some scripts
+  build the module against it and copy it in; many take a built module in
+  `H2_KO`. `doc/README.testing.md` says how to tell. `dfly-enospc.sh` runs on the
+  DragonFly guest alone and needs no module.
 - The maintainer's Linux guests are Artix Linux with 4 GiB and 12 vCPUs
   each, booting debug (lockdep, kmemleak), KASAN and release builds of
   7.4, each also built with kernel TLS; `doc/README.testing.md` records
@@ -76,12 +77,11 @@ document lists) drive libvirt guests over ssh as root:
   `bulkfree.sh`, `cut-flush.sh`, `dfly-enospc.sh`, `million-tree.sh`,
   `nix-closure.sh`, `throughput.sh`), and `crash-matrix.sh` runs against
   the FreeBSD port on a guest named by `H2_FBSD_GUEST` and `H2_FBSD_SSH`;
-  `doc/README.roadmap.md`'s guests table lists what each milestone
+  the guests table in `doc/history/roadmap-met.md` lists what each milestone
   needs.
 - A script takes more `H2_*` variables than this page names: where its
   images go, how large they are, the labels it formats with.
-  `doc/README.testing.md` lists them under "The variables no other
-  section names". Nearly all are read as `${H2_NAME:-default}`, so
+  `doc/README.testing.md` lists them under "Variables". Nearly all are read as `${H2_NAME:-default}`, so
   one line prints a script's variables with the value each has when
   unset:
 

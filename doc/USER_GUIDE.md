@@ -1,10 +1,13 @@
 # User Guide
 
-How to format, mount, snapshot, compress and replicate with this port.
-The commands below follow the README and the scripts under `script/`;
-the userland is [hammer2-utils](https://github.com/kusumi/hammer2-utils)
-(`newfs_hammer2`, `hammer2`, `fsck_hammer2`). Use scratch media: the
-port is not yet recommended for data you cannot restore.
+How to make a volume, mount it, take snapshots, compress files and keep copies
+on another disk or computer. The programs `newfs_hammer2`, `hammer2` and
+`fsck_hammer2` come from
+[hammer2-utils](https://github.com/kusumi/hammer2-utils). Try this on a disk you
+can erase, and keep a backup of every file you put on a volume.
+
+This page describes the newest version. If you have a volume that an older one
+wrote, read [the last section](#volumes-written-by-an-older-version) too.
 
 [GLOSSARY.md](GLOSSARY.md) explains the words. For a line of the kernel log,
 search [KERNEL_MESSAGES.md](KERNEL_MESSAGES.md): it says what each one means
@@ -13,7 +16,18 @@ and what to do.
 ## Build, load, format, mount
 
 The module builds on Linux 7.4 or newer and refuses an older kernel at
-compile time; 1.0.168 is the last version that builds on 7.3.
+compile time.
+
+The tools come first. They need Rust 1.96 or newer, and the last line puts them
+where `sudo` finds them:
+
+```sh
+git clone https://github.com/kusumi/hammer2-utils
+make -C hammer2-utils install
+sudo install ~/.cargo/bin/*hammer2* /usr/local/bin/
+```
+
+Then, in the folder of this repository:
 
 ```sh
 make && make install
@@ -37,6 +51,40 @@ its label. Always give the label. A mount without one asks for a PFS named
 
 `-o ro` mounts for reading alone, and `mount -o remount,rw` turns that into
 read-write. A volume made by DragonFly mounts the same way.
+
+### In `/etc/fstab`
+
+Give the disk a name of its own outside `/dev`, and use that name in the line. Take
+the disk's path from `/dev/disk/by-id/`, since `/dev/sdb` can be another disk after
+a restart:
+
+```sh
+sudo mkdir -p /etc/hammer2 /srv/data
+sudo ln -s /dev/disk/by-id/YOUR-DISK /etc/hammer2/data
+```
+
+Then add this line to `/etc/fstab`, with your label in place of `TEST`:
+
+    /etc/hammer2/data@TEST  /srv/data  hammer2  defaults,nofail,x-systemd.requires=/dev/disk/by-id/YOUR-DISK  0  0
+
+`sudo mount -a` mounts it and loads the module, if `make install` has installed it
+for the running kernel.
+
+- **Do not write `/dev/...@TEST` in the line on a system with systemd.** systemd
+  takes any path under `/dev` for a disk and waits 90 seconds for one of that name,
+  which never comes. The volume is then not mounted, though `mount -a` by hand works.
+- `x-systemd.requires=` makes systemd wait for the real disk, so here the path under
+  `/dev` is right, without the label. Other systems ignore it.
+- With `nofail` a missing disk does not stop the start of the computer: systemd looks
+  for it for 90 seconds beside everything else, and gives up. Without it
+  systemd stops in its emergency mode, and `mount -a` fails.
+- The last column is 0 because the volume is not checked at start.
+- `LABEL=` and `UUID=` do not work in the first column, because `blkid` does not know
+  the format. `findmnt --verify` warns of an unreachable source, since a name with
+  a label is not a file. That stops nothing.
+
+The line was tested with systemd 257 on Debian 13, with the disk there and missing, and
+with `mount -a` on a system without systemd.
 
 ## The `hammer2` utility
 
@@ -85,7 +133,9 @@ sudo hammer2 -s /mnt bulkfree /mnt
 ## A full volume
 
 A twentieth of the volume is kept back. An ordinary user's writes are
-refused `ENOSPC` when only that is left, and root's when half of it is.
+refused `ENOSPC` ("No space left on device") when only that is left, and root's
+when half of it is. `df` leaves it out of what it calls available. Data that is
+still in memory counts as used already, and `df` does not show it.
 Files can still be removed then, by anybody who may remove them, until a
 quarter of it is left. Removing a file frees nothing by itself: run the
 bulkfree scan twice, as after a snapshot's removal. If even removals are
@@ -96,8 +146,7 @@ nothing else. A file's data still goes to new blocks there, unless the file has
 no check codes, so a write to a file can be refused while removals go on.
 
 A `pfs-delete`, of a snapshot too, that is refused for room can be asked again
-once there is room. Before 1.0.182 the second try answered that there was no
-such PFS, and the PFS came back at the next mount with its blocks still held.
+once there is room.
 
 When an `fsync` answers `ENOSPC`, something already accepted had no room: a
 file's blocks, its name, or a directory above it. Every later `fsync` on that
@@ -108,12 +157,8 @@ needs what was left out. Until such a sync completes nothing newer than the
 last good one is on the disk, a power cut takes all of it back to there, and a
 snapshot or a bulkfree scan is refused `ENOSPC`. If the scan stays refused with
 emergency mode on, unmount and mount again: what was not saved is lost, and
-the scan runs. Up to 1.0.192 the scan ran in that state, and two of them could
-free the blocks of a file written since the last good sync. An unmount cannot
-answer an error; the kernel log then says `no room for the last changes`.
-Up to 1.0.192 the rest was written without what had no room, and a power cut
-then could leave a file that had just been moved in neither directory, or in
-both.
+the scan runs. An unmount cannot answer an error; the kernel log then says
+`no room for the last changes`.
 
 Two MASTERs of one cluster on two volumes of one host are both written by
 every write. If one of them has no room for a block and the other takes it,
@@ -172,17 +217,14 @@ them is gone. It needs Python 3 and the `hammer2` command.
 Deduplication is on by default: the write path looks for an identical
 block before it allocates a new one. The module parameter
 `dedup_enable=0` turns it off for every mount
-(`doc/PACKAGING_NOTES.md`, "Module parameters"). So two copies of a file on
+([PARAMETERS.md](PARAMETERS.md)). So two copies of a file on
 one volume can be one block on the disk, and a second copy kept there does not
 protect against a bad sector. Keep it on another disk.
 
 A file whose check codes are turned off (`hammer2 setcheck none`) is
 rewritten where it lies, in the 4 KiB pieces that changed, so a power cut
 in the middle of a write can leave some pieces new and some old, and
-nothing on the media tells. Since 1.0.182 it neither takes nor offers a
-shared block. One written under an earlier version may still share one, and
-a write to it then goes over the other file's bytes too: copy such a file
-and remove the original before writing to it again.
+nothing on the media tells. It neither takes nor offers a shared block.
 
 ## Replication between two local volumes
 
@@ -205,8 +247,7 @@ Writes go through `/mnt/cl`. Each pass reads a snapshot of the master
 named `<pfs>.h2sync-src`, which refuses any mount, and keeps the slave's
 last verified copy as `<pfs>.h2sync-tgt` until a pass verifies again.
 The pass holds its snapshot from taking it to deleting it at its end,
-and a `pfs-delete` of the snapshot in that time fails with `EBUSY`
-(since 1.0.119). If the pass's own delete finds the mount lock busy,
+and a `pfs-delete` of the snapshot in that time fails with `EBUSY`. If the pass's own delete finds the mount lock busy,
 the snapshot is deleted by whichever comes first: the next pass, a
 `pfs-delete` of the slave element, or the last unmount of either
 volume. On a local master, a snapshot left by a crash is deleted by
@@ -216,20 +257,13 @@ at the slave's unmount.
 
 A master made anew under a lost one's cluster id is another master. On another
 disk, or on the same one after a new format, its files and the lost one's can
-carry the same stamps. Since 1.0.186 a slave knows its master and compares by
-content once when it meets another, with the line `was not copied from this
-master` in the kernel log; before, it kept the old block and was still called
-verified. Delete the slave's PFS and make it again if an older version has
-mounted it beside the new master, or if the master is on another host that runs
-an older version. After the upgrade each slave makes one such comparison, which
-reads the metadata of both sides, and a second pass over every file. A master
-made anew on the same volume could stop the slave's device before 1.0.184, and
-later writes to the cluster failed with `EIO`.
+carry the same stamps. A slave knows its master and compares by content once
+when it meets another, with the line `was not copied from this master` in the
+kernel log.
 
 A slave's trouble is not the master's answer. A block of the slave that
 fails its check code, or a change the slave refuses, leaves the call with
-what the master said (since 1.0.182; before, the read failed with `EIO`,
-and an `rmdir` the master had carried out could fail with `ENOTEMPTY`).
+what the master said.
 The kernel log names a slave's bad block when a read meets it, ten lines
 in five seconds at most. A pass compares transaction ids and does not
 read a block whose id has not moved, so it does not repair one: delete
@@ -243,32 +277,18 @@ reminder, and the slave can then differ from the master while its passes
 report it verified. If either volume was full or failing when the machine
 went down, create the slave again.
 
-Before 1.0.182 a cluster of two volumes could lose files when both volumes
-were mounted, by `ROOT` or another label, for some seconds before the cluster
-was, with a change the slave did not have yet. New files then failed with
-`EEXIST`, and an old file that had been read since the mount was gone after
-the next one, its name still listed. `fsck_hammer2` reports nothing for it.
-1.0.182 writes such a volume safely but cannot bring back a file already lost;
-if creates failed that way, compare the cluster with a backup. In the same
-wait the slave's older mode or owner of the top directory could replace the
-master's.
-
-Before 1.0.182 a directory removed at the moment a pass finished copying
-it could stop the synchronization thread, and with it every `sync` and
-unmount of that cluster until the host was restarted.
-
 ## A cluster across hosts
 
-Replication from a master on another host exists, its pass read over a
-plaintext link and, since 1.0.80, over kTLS with a pre-shared key, and
-is driven today by the test harness (`script/cluster-wire.sh`);
-`doc/STATUS_SNAPSHOT.md` says where it stops. A PFS with a master on
-another host and no lease mounts read-only.
+A PFS can have members on several computers, joined by links that are encrypted
+with a shared key (kTLS). There is no finished program for this yet: the steps
+below use two that were written for the tests.
+[STATUS_SNAPSHOT.md](STATUS_SNAPSHOT.md) says what is missing. A PFS with a
+master on another host and no lease mounts read-only.
 
-Masters on different hosts can share one writer under the lease
-(`doc/LEASE_PROTOCOL_DESIGN.md`), up to eight since 1.0.175, with a link
-and a key between every two; two to five and eight are what the runs read. The
-mount flag picks the role. A member mounted read-write asks the others
+Up to eight masters on different hosts can share one writer under the lease
+([LEASE_PROTOCOL_DESIGN.md](LEASE_PROTOCOL_DESIGN.md)), with a link and a key
+between every two. Two to five and eight have been tested. The mount flag picks
+the role. A member mounted read-write asks the others
 for the term: granted by a majority, itself counted, it is the term's
 holder and the only writer; refused, the mount fails `EROFS`, and
 unanswered, `ENOTCONN`. A member that asks again right after its own
@@ -299,8 +319,7 @@ kernel records that the files came from no other member: the blank ones
 are refused the first term, `EROFS`, and copy the tree once its host is
 elected. Bring files on one host alone. Two hosts that each have some
 elect neither and copy nothing: delete the PFS of one and its rows, and
-make it again, blank. A cluster made before 1.0.182 has no such record,
-and there the first term went by the lower `pfs_fsid`.
+make it again, blank.
 
 Every member runs one version of the driver: unmount the cluster on all
 of them, load the new module on all of them, then mount. A pair upgraded
@@ -462,6 +481,151 @@ host A, and port 7000 has to be open there.
     pkill h2loop
     ```
 
+### Adding a third host
+
+With three masters the cluster goes on when any one of them is lost. These steps
+add host C to the running pair of the first setup, after its step 11. Host A stays
+the writer and nothing is unmounted. Every two hosts have their own key, row and
+relay:
+
+| link | its relay runs on | port |
+|---|---|---|
+| A with B, from the first setup | host A | 7000 |
+| A with C, new | host A | 7001 |
+| B with C, new | host B | 7002 |
+
+No relay runs on host C. The third must not run on host A: with host A lost, B and C
+could not reach each other. `192.0.2.1` stands for the address of host A, as before,
+and `192.0.2.2` for that of host B.
+
+1. Load the module on host C, and copy `h2service` to its `/root`. On host A and host
+   B, set the two names that the next steps use, in case this is a new shell, and
+   print the cluster id:
+
+   ```sh
+   # host A and host B
+   id=$(hammer2 -s /mnt/root pfs-clid CL)
+   ring=$(keyctl search @u keyring hammer2-tls)
+   echo "$id"
+   ```
+
+2. Make the volume on host C, which erases the disk, and the member, empty and
+   with that id:
+
+   ```sh
+   # host C
+   newfs_hammer2 -L ROOT /dev/vdb
+   mkdir -p /mnt/root /mnt/cl /root/peers
+   mount -t hammer2 /dev/vdb@ROOT /mnt/root
+   id=THE-ID-FROM-HOST-A
+   hammer2 -s /mnt/root -t MASTER -u "$id" pfs-create CL
+   ```
+
+3. Make two keys on host C. Copy `ac.key` to `/root` on host A and `bc.key` to
+   `/root` on host B:
+
+   ```sh
+   # host C
+   umask 077
+   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /root/ac.key
+   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /root/bc.key
+   ```
+
+4. Load them:
+
+   ```sh
+   # host A
+   keyc=$(keyctl padd psk h2-ac $ring < /root/ac.key)
+   keyctl setperm $keyc 0x3f0b0000
+   ```
+
+   ```sh
+   # host B
+   keyc=$(keyctl padd psk h2-bc $ring < /root/bc.key)
+   keyctl setperm $keyc 0x3f0b0000
+   ```
+
+   ```sh
+   # host C
+   modprobe nvme-keyring
+   ring=$(keyctl newring hammer2-tls @u)
+   keyctl setperm $ring 0x3f1b0000
+   keya=$(keyctl padd psk h2-ac $ring < /root/ac.key)
+   keyb=$(keyctl padd psk h2-bc $ring < /root/bc.key)
+   keyctl setperm $keya 0x3f0b0000
+   keyctl setperm $keyb 0x3f0b0000
+   ```
+
+5. Write the rows, the writer's host first. `h2service add` prints the number of
+   the new row, and the commands keep it for the call:
+
+   ```sh
+   # host A
+   touch /root/peers/c.pub
+   rowc=$(/root/h2service add /mnt/root --clid "$id" --label c --path span:192.0.2.1:7001 | sed 's/.*copyid=//')
+   sync -f /mnt/root
+   ```
+
+   ```sh
+   # host B
+   touch /root/peers/c.pub
+   rowc=$(/root/h2service add /mnt/root --clid "$id" --label c --path span:192.0.2.2:7002 | sed 's/.*copyid=//')
+   sync -f /mnt/root
+   ```
+
+   ```sh
+   # host C
+   touch /root/peers/a.pub /root/peers/b.pub
+   rowa=$(/root/h2service add /mnt/root --clid "$id" --label a --path span:192.0.2.1:7001 | sed 's/.*copyid=//')
+   rowb=$(/root/h2service add /mnt/root --clid "$id" --label b --path span:192.0.2.2:7002 | sed 's/.*copyid=//')
+   sync -f /mnt/root
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   ```
+
+6. Start the two relays, and call from host A, from host B and then from host C,
+   all within ten seconds:
+
+   ```sh
+   # host A
+   setsid /root/h2loop --relay 7001 --raw 1 > /root/h2loop-ac.log 2>&1 &
+   sleep 1
+   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowc --tls-role server --tls-keyring $ring --tls-key $keyc
+   ```
+
+   ```sh
+   # host B
+   setsid /root/h2loop --relay 7002 --raw 1 > /root/h2loop-bc.log 2>&1 &
+   sleep 1
+   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowc --tls-role server --tls-keyring $ring --tls-key $keyc
+   ```
+
+   ```sh
+   # host C
+   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowa --tls-role client --tls-key $keya
+   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowb --tls-role client --tls-key $keyb
+   until dmesg | grep 'holds the tree of term'; do sleep 1; done
+   ```
+
+   The last command waits until host C has every file. That takes as long as
+   copying them does. Until then host C is no safety for the others.
+   A call that came too late is given again on both ends of its link.
+
+7. Write on host A and read on host C:
+
+   ```sh
+   # host A
+   echo three > /mnt/cl/three
+   sync -f /mnt/cl
+   ```
+
+   ```sh
+   # host C
+   cat /mnt/cl/first /mnt/cl/hello /mnt/cl/three
+   ```
+
+   It prints `first`, `hello` and `three`. `sync` returns when one of the two
+   others has the file, so host C can be a moment behind.
+
 ### Connecting two hosts again after a restart
 
 A link does not come back by itself, and the kernel forgets the key at a
@@ -525,7 +689,219 @@ well, and go on with the relay. The log of host B still has the line of the
 earlier link, so the wait in step 4 ends at once: give the link a few seconds
 before step 5.
 
+### Replacing a lost host
+
+One of two hosts is gone for good, or its disk is, and a new computer takes its place.
+The host that stays has the files, and the new one starts empty and gets a copy. The
+steps are the same in both cases, and each names the host it runs on. This differs:
+
+| | host A was lost, the writer | host B was lost, the replica |
+|---|---|---|
+| the host that stays | B | A |
+| what can be gone | what A wrote after its last `fsync` or `sync` | nothing |
+| address of the new host | the one A had | any; the rows do not name it |
+| the relay runs on | the new host | A, as before |
+
+Names, folders and addresses are those of
+[Connecting two hosts, step by step](#connecting-two-hosts-step-by-step). Until step 8 nothing can be written, and
+reading on the host that stays can fail with `Transport endpoint is not connected`.
+
+1. End the old link, mount the shared PFS read-only, and print the cluster id. Leave
+   this host's row as it is. `pkill` finds nothing if the relay ran on the lost host:
+
+   ```sh
+   # the host that stays
+   umount /mnt/cl
+   pkill h2loop || true
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   id=$(hammer2 -s /mnt/root pfs-clid CL)
+   echo "$id"
+   ```
+
+2. Make a new key, so that the old computer is not let in again, and copy the file to
+   `/root` on the new host:
+
+   ```sh
+   # the host that stays
+   umask 077
+   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /root/h2.key
+   ```
+
+3. Load the module on the new host, and copy `h2service` and `h2loop` to its
+   `/root`. Then make its volume, which erases the disk, and the member,
+   empty and with the id that step 1 printed:
+
+   ```sh
+   # the new host
+   newfs_hammer2 -L ROOT /dev/vdb
+   mkdir -p /mnt/root /mnt/cl /root/peers
+   mount -t hammer2 /dev/vdb@ROOT /mnt/root
+   id=THE-ID-FROM-STEP-1
+   hammer2 -s /mnt/root -t MASTER -u "$id" pfs-create CL
+   ```
+
+4. Load the new key on both hosts. On the host that stays, the new ring takes the
+   place of the old one, and the old key goes with it:
+
+   ```sh
+   # both hosts
+   modprobe nvme-keyring
+   ring=$(keyctl newring hammer2-tls @u)
+   keyctl setperm $ring 0x3f1b0000
+   key=$(keyctl padd psk h2-pair $ring < /root/h2.key)
+   keyctl setperm $key 0x3f0b0000
+   ```
+
+5. Write the new host's row, and mount its member read-only. The address in the row is
+   that of the relay, the same in both cases:
+
+   ```sh
+   # the new host
+   touch /root/peers/peer.pub
+   /root/h2service add /mnt/root --clid "$id" --label peer --path span:192.0.2.1:7000
+   sync -f /mnt/root
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   ```
+
+6. Start the relay:
+
+   ```sh
+   # host A of the first setup, or the new computer in its place
+   setsid /root/h2loop --relay 7000 --raw 1 > /root/h2loop.log 2>&1 &
+   sleep 1
+   ```
+
+7. Call from the host that stays, and within ten seconds from the new one:
+
+   ```sh
+   # the host that stays
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key
+   ```
+
+   ```sh
+   # the new host
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role client --tls-key $key
+   until dmesg | grep 'remote element CL registered'; do sleep 1; done
+   ```
+
+   A call that comes too late ends with `cluster link refused: the handshake failed
+   (status ...` in the kernel log, with `-110` on one host and `-13` on the other.
+   Nothing is broken: give both calls again. If they are refused again, the keys of the
+   two hosts differ, most likely: repeat steps 2 and 4.
+
+8. Make the host that stays the writer, and write:
+
+   ```sh
+   # the host that stays
+   mount -o remount,rw /mnt/cl
+   echo after > /mnt/cl/after
+   sync -f /mnt/cl
+   ```
+
+   `sync` returns when the new host has the whole tree, so with much data it takes
+   long. After thirty seconds it can answer `Connection timed out`; the copy goes
+   on, and you run it again.
+
+9. Read the old files and the new one on the new host:
+
+   ```sh
+   # the new host
+   cat /mnt/cl/first /mnt/cl/hello /mnt/cl/after
+   ```
+
+   It prints `first`, `hello` and `after`.
+
+### Removing one of three hosts
+
+These steps take host C out of the cluster of [Adding a third host](#adding-a-third-host).
+Host A stays the writer and nothing on it is unmounted. Afterwards two hosts are left,
+and the loss of either one stops the writing. Host C must be running; for one that is
+dead, the rules are [below](#adding-removing-and-replacing-a-member). Do not remove the
+host that writes: [move the writer](#moving-the-writer) first.
+
+1. End the links of host C. Unmounting the volume ends them, and mounting it again
+   does not start them:
+
+   ```sh
+   # host C
+   umount /mnt/cl
+   umount /mnt/root
+   mount -t hammer2 /dev/vdb@ROOT /mnt/root
+   ```
+
+2. Write a new file on host A. That `sync` returns shows that host B has everything:
+
+   ```sh
+   # host A
+   echo without-c > /mnt/cl/without-c
+   sync -f /mnt/cl
+   ```
+
+3. Take the vote of host C away for good. `h2service scan` lists its rows. Both are
+   written again under their old number and label, with the type `none`. Without this
+   step host C still counts itself as one of three. It then lists its files, but reading
+   or writing one fails with `Transport endpoint is not connected`:
+
+   ```sh
+   # host C
+   /root/h2service scan /mnt/root
+   id=$(hammer2 -s /mnt/root pfs-clid CL)
+   rowa=$(/root/h2service scan /mnt/root | sed -n 's/^.*copyid=\([0-9]*\) .*label=a .*/\1/p')
+   rowb=$(/root/h2service scan /mnt/root | sed -n 's/^.*copyid=\([0-9]*\) .*label=b .*/\1/p')
+   /root/h2service add /mnt/root --copyid $rowa --type none --clid "$id" --label a --path span:192.0.2.1:7001
+   /root/h2service add /mnt/root --copyid $rowb --type none --clid "$id" --label b --path span:192.0.2.2:7002
+   sync -f /mnt/root
+   ```
+
+4. On each host that stays, delete the row of host C and take back its key, so that it
+   is not let in again. Then stop the relay that served it, on host A the one of port
+   7001 and on host B the one of port 7002:
+
+   ```sh
+   # host A and host B
+   rowc=$(/root/h2service scan /mnt/root | sed -n 's/^.*copyid=\([0-9]*\) .*label=c .*/\1/p')
+   /root/h2service del /mnt/root --copyid $rowc
+   sync -f /mnt/root
+   rm /root/peers/c.pub
+   ring=$(keyctl search @u keyring hammer2-tls)
+   ```
+
+   ```sh
+   # host A
+   keyctl unlink $(keyctl search $ring psk h2-ac) $ring
+   pkill -f 'relay 7001' || true
+   ```
+
+   ```sh
+   # host B
+   keyctl unlink $(keyctl search $ring psk h2-bc) $ring
+   pkill -f 'relay 7002' || true
+   ```
+
+5. Write on host A and read on host B, to see that the two go on:
+
+   ```sh
+   # host A
+   echo two > /mnt/cl/two
+   sync -f /mnt/cl
+   ```
+
+   ```sh
+   # host B
+   cat /mnt/cl/first /mnt/cl/without-c /mnt/cl/two
+   ```
+
+   It prints `first`, `without-c` and `two`.
+
+Host C keeps the files it had when it left. `mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl`
+reads them, and [After a member has left](#after-a-member-has-left) says what else it can do.
+
 ### Adding, removing and replacing a member
+
+Three cases have their commands above: [Adding a third host](#adding-a-third-host),
+[Removing one of three hosts](#removing-one-of-three-hosts) and
+[Replacing a lost host](#replacing-a-lost-host) of two. This section has the
+rules for every case, and the reasons.
 
 Change the members one at a time, and finish one change before the next.
 The writer keeps its cluster mounted unless a step says otherwise.
@@ -562,8 +938,9 @@ The writer keeps its cluster mounted unless a step says otherwise.
 that host, and its links have ended by themselves:
 
 1. Write a new file on the writer and see its `fsync` return 0.
-2. On the hosts that stay, delete the dead host's rows and revoke its keys, as
-   in step 4 above.
+2. On the hosts that stay, delete the dead host's rows and revoke its keys. When it
+   is host C, the commands are those of step 4 of
+   [Removing one of three hosts](#removing-one-of-three-hosts).
 3. Should the host ever start again, do not dial from it. Delete its PFS and
    its rows first.
 
@@ -575,14 +952,9 @@ cannot count the old host and the new one as two.
 other host has for it alone. The one that stays holds every acknowledged
 write, and no majority forms without it.
 
-1. Unmount the old host's volume if it still runs. While its link is up it
-   can answer for the new one.
-2. On the host that stays, unmount the cluster and mount it read-only.
-   Revoke the old host's key there and install the new one's.
-3. Give the new host a blank PFS of the cluster and its own row, and dial.
-4. Mount the staying host's cluster read-write again, which the new
-   member's vote allows.
-5. Wait for the new member's log to say that it holds the tree.
+[Replacing a lost host](#replacing-a-lost-host) has the commands. If the old host
+still runs, unmount its volume first: while its link is up it can answer for the new
+one.
 
 The kernel counts members and cannot tell one from another. With an old
 member's keys still good, or a blank member added before the others had
@@ -632,10 +1004,10 @@ master's last verified pass holds returns once that pass is
 acknowledged. The other master renews the holder's term every quarter of
 `remote_timeout_ms` (10 s by default). When no renewal has arrived for
 `remote_timeout_ms`, the other master down or the link cut, the term is
-lost: a waiting `fsync` wakes to `EIO`, and since 1.0.164 every read
+lost: a waiting `fsync` wakes to `EIO`, and every read
 and write of the PFS answers `EIO` until it is unmounted, `stat` still
 answering. A write the holder's own device fails ends the term the same
-way and at once (1.0.171); the other master keeps the last state the
+way and at once; the other master keeps the last state the
 holder committed, and takes no term until the holder is mounted again.
 
 A holder that is suspended loses its term the same way: the lease counts
@@ -671,12 +1043,12 @@ steps again, or move the writer to the other.
 
 The roles change by mounting. A replica remounted read-write asks for
 the next term and, elected with a pass unfinished on its device, first
-rolls its element back to the last pass it verified (1.0.165); the
+rolls its element back to the last pass it verified; the
 remount fails `EBUSY` if that rollback does not verify within
 `lease_p3_ms` (60 s by default). A former holder
 mounted read-only becomes a replica, and its first pass replaces what
 it wrote past the new holder's starting point with the new holder's
-tree (1.0.166). A write the old holder took that no pass on the other
+tree. A write the old holder took that no pass on the other
 master had verified is therefore discarded when the term changes
 hands.
 
@@ -684,9 +1056,22 @@ So a replica's read can be older than the writer's last write, and it can
 show a write that a later change of term discards. Only an `fsync` that
 returned 0 says that a write stays.
 
+### When the writer's computer is gone
+
+With three or more masters, wait ten seconds and mount one of the others
+read-write: `sudo mount -o remount,rw /mnt`. If it answers `EROFS`, another one
+has newer files, so run it there. What an `fsync` had saved is kept. A write that
+no `fsync` covered is there only if the new writer had copied it.
+
+With two masters the other one cannot take over, because one of two is no
+majority. It stays read-only and its reads fail `ENOTCONN` until the first
+computer is back. If that one is lost for good, put a new one in its place:
+[Replacing a lost host](#replacing-a-lost-host).
+The one that stays holds everything an `fsync` had saved.
+
 ### Files left open while the writer changes
 
-What a member holds in memory follows the term since 1.0.182. A replica
+What a member holds in memory follows the term. A replica
 asks again for a name, a file's attributes and its pages once a pass has
 brought something new, and a member remounted read-write reads every file
 in use again before the remount returns. Three things follow for a
@@ -703,17 +1088,10 @@ program that keeps a file open across a handover:
   mount itself stays reachable, so `umount`, `df` and the remount that
   takes the term work.
 
-Up to 1.0.181 none of this was asked for again. A holder that gave the
-term up by a remount and took it back without an unmount between could
-append to a file at the length it had before the other master wrote, over
-bytes that master had acknowledged. On those versions unmount and mount
-again to change roles.
-
 ### Which calls wait for another member
 
-`syncfs` and `sync(2)` wait the
-same way as `fsync` since 1.0.153; an unmount and a freeze do not. Since 1.0.154 the
-holder refuses a write `ENOSPC` once the other master's device, as its
+`syncfs` and `sync(2)` wait the same way as `fsync`; an unmount and a freeze do
+not. The holder refuses a write `ENOSPC` once the other master's device, as its
 last acknowledgment reported it, has no room for it; with the link down
 it judges by its own space, and `df` on the holder shows its own device
 either way. A write near the reserve does not wait for the other
@@ -725,28 +1103,11 @@ changed files and one round trip.
 
 ## After a crash or a disk fault
 
-### A volume that came through a crash before 1.0.182
-
-The map of free space can be older than the files, and the first writable mount
-then brings it up to date. Every version before 1.0.182, and DragonFly itself,
-marked the wrong blocks when it did. Blocks of old files could be left as free,
-and a later write could land on them.
-
-An ordinary power cut is not known to cause that: a commit writes the map ahead
-of the header that names it, and in the volumes kept from power cuts here the
-map was whole. A mount that brings the map up to date writes `freemap recovery`
-and two numbers to the kernel log; one that had nothing to do writes no such
-line. If a volume was ever mounted with that line, or the log is gone, run this once under 1.0.182 or later, before
-anything large is written:
-
-```sh
-sudo hammer2 bulkfree /mnt
-```
-
-It reads the whole volume and marks what is in use. On a test volume it saved
-every file, where writing without it lost some. It cannot bring back a file
-already overwritten; a file that no longer reads, or that `fsck_hammer2` names,
-has to come from a backup.
+After a crash or a power cut, mount the volume as usual. No check and no repair
+comes first. The volume goes on from its last save, so files are as they were
+then: what an `fsync` or a `sync` saved is there, and other changes of about the
+last 30 s can be gone. ["What a save guarantees"](#what-a-save-guarantees) has
+this in detail.
 
 ### Space a crash leaves behind
 
@@ -788,18 +1149,13 @@ mount read-only. What the last save that returned 0 covered is on the disk.
 Unmount, look at the disk, and mount again: the volume goes on from that save.
 Only that volume stops.
 
-A damaged or unreadable block stops the volume the same way since 1.0.193, when
+A damaged or unreadable block stops the volume the same way when
 a change that waits to be saved goes into it. The log then says "a block that a
 change goes into cannot be read". Reading such a block stops nothing: the
-program that asks gets an error. Up to 1.0.192 the save left that one file or
-directory out, answered `EIO`, and saved the rest, so files just moved into the
-directory could be in neither place after the next mount.
+program that asks gets an error.
 
 Until that mount, a file or a directory changed since the save may answer `EIO`,
-its newest blocks being the ones the disk refused. Up to 1.0.186 such a
-directory listed as empty with no error, and a file in it was "No such file",
-though all of it was on the disk. A backup or a mirror that deletes what its
-source no longer shows must not run from a stopped volume of those versions.
+its newest blocks being the ones the disk refused.
 
 ## What a save guarantees
 
@@ -854,11 +1210,7 @@ clusters, each a PFS of its own with its own rows, term and writer, so
 two hosts can both write at the same time, each its own filesystem, and
 each is the other's replica. One link carries them all when its key is
 bound to every one's cluster id (`cluster_tls_clid`, given once for each,
-ten at most). Up to 1.0.181 a link renewed one cluster alone, and a host
-that wrote two lost one of them after `remote_timeout_ms`: on those
-versions give each cluster a link of its own. A save could also take 5 to
-20 s there while another host copied both, and a link of its own does not
-change that.
+ten at most).
 
 ## Export
 
@@ -868,8 +1220,7 @@ either `subtree_check` or `no_subtree_check`, and supports
 file by number and by birth time, so one kept from a lost file, or from
 before the volume was formatted again, answers `ESTALE` and never another
 file. The mount's root directory is the exception: its handle is accepted
-on whatever volume is mounted there. Handles made before 1.0.182 carry the number alone and are still
-accepted.
+on whatever volume is mounted there.
 
 ## Checking a volume
 
@@ -885,3 +1236,48 @@ example, stands above it for each such block. `fsck_hammer2` repairs nothing.
 
 `umount -R` takes the other PFSs mounted below `/mnt` with it. `fsck_hammer2`
 works on an unmounted volume only; nothing scrubs a mounted volume yet.
+
+## Volumes written by an older version
+
+Every version reads the volumes of the ones before it, and nothing has to be
+converted. These faults of older versions can have left something behind. Look
+for the versions you have used; each fault is gone in the version named and
+every later one.
+
+| before | what could happen | what to do now |
+|---|---|---|
+| 1.0.182 | a file without check codes (`setcheck none`) can share a block with another file, and a write to it changes both | copy such a file and remove the original before you write to it |
+| 1.0.182 | a cluster of two local volumes could lose files if both volumes were mounted some seconds before the cluster: new files failed with `EEXIST`, and an old file was gone though its name is listed. `fsck_hammer2` does not find this | if creates failed that way, compare the cluster with a backup |
+| 1.0.182 | after a crash, blocks of old files could be marked as free | [the bulkfree below](#after-a-crash-under-a-version-before-10182) |
+| 1.0.182 | a writer that gave up its turn and took it back without an unmount could write over what the other master had saved | compare the files changed at that time with a backup |
+| 1.0.182 | a cluster across hosts has no record of whose files came first | at the first start the host with the lower `pfs_fsid` is the writer |
+| 1.0.186 | a slave kept old blocks after its master had been made again, and was still called verified | delete the slave's PFS and make it again |
+| 1.0.187 | after a disk fault, a directory listed as empty though it was on the disk | unmount and mount again; do not run a mirror that deletes files from such a mount |
+| 1.0.193 | a save on a full volume, or on one with a damaged block, left out what it could not write. After a power cut a file that had just been moved could be in neither directory, or in both | nothing if `fsync` returned 0 afterwards; else look for the files moved last |
+
+After the upgrade to 1.0.186 or later each slave compares itself with its master
+once, which takes longer than an ordinary pass. All hosts of a cluster have to
+run the same version. NFS handles from before 1.0.182 are still accepted.
+
+### After a crash under a version before 1.0.182
+
+The map of free space can be older than the files, and the first writable mount
+then brings it up to date. Every version before 1.0.182, and DragonFly itself,
+marked the wrong blocks when it did. Blocks of old files could be left as free,
+and a later write could land on them.
+
+An ordinary power cut is not known to cause that: a commit writes the map ahead
+of the header that names it, and in the volumes kept from power cuts here the
+map was whole. A mount that brings the map up to date writes `freemap recovery`
+and two numbers to the kernel log; one that had nothing to do writes no such
+line. If a volume was ever mounted with that line, or the log is gone, run this
+once with the newest version, before anything large is written:
+
+```sh
+sudo hammer2 bulkfree /mnt
+```
+
+It reads the whole volume and marks what is in use. On a test volume it saved
+every file, where writing without it lost some. It cannot bring back a file
+already overwritten; a file that no longer reads, or that `fsck_hammer2` names,
+has to come from a backup.

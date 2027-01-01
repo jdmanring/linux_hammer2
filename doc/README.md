@@ -12,6 +12,7 @@ Making, mounting and repairing volumes.
 |---|---|
 | How is a volume made, mounted, snapshotted, replicated and checked? | [USER_GUIDE.md](USER_GUIDE.md) |
 | What does a line of the kernel log mean, and what is to be done? | [KERNEL_MESSAGES.md](KERNEL_MESSAGES.md) |
+| Which settings does the module have, and what does each do? | [PARAMETERS.md](PARAMETERS.md); those that only the tests use: [PARAMETERS_DEBUG.md](PARAMETERS_DEBUG.md) |
 | What does a word mean: PFS, chain, freemap, lease, gate? | [GLOSSARY.md](GLOSSARY.md) |
 | What works, what works with a caution, and what is missing? | [WHAT_WORKS.md](WHAT_WORKS.md) |
 | What can an operator enable today, and what are the limits? | [CAPABILITIES_MATRIX.md](CAPABILITIES_MATRIX.md) |
@@ -21,7 +22,7 @@ Making, mounting and repairing volumes.
 | What performance should an operator expect, and how was it measured? | [PERFORMANCE.md](PERFORMANCE.md) |
 | How is the module packaged (DKMS, module order, initramfs)? | [PACKAGING_NOTES.md](PACKAGING_NOTES.md) |
 | What does a root filesystem need from the driver, and where does each need stand? | [ROOTFS_MILESTONES.md](ROOTFS_MILESTONES.md) |
-| Where is the driver ahead of OpenZFS, Btrfs, bcachefs and the cluster filesystems, and where behind? | [COMPETITIVE_GAP_ANALYSIS.md](COMPETITIVE_GAP_ANALYSIS.md) |
+| How does the driver compare with OpenZFS, Btrfs, bcachefs and the cluster file systems? | [COMPARISON.md](COMPARISON.md) |
 | How does an AI assistant help somebody use the module? | [../AGENTS.md](../AGENTS.md) |
 | How is a security problem reported? | [../SECURITY.md](../SECURITY.md) |
 
@@ -32,6 +33,7 @@ Start with ARCHITECTURE.md.
 | question | file |
 |---|---|
 | How is the DragonFly source carried, where is the shim boundary, and which symbols does a first reading start from? | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| In which source file is behavior X, `fsync` for example? | [ARCHITECTURE.md](ARCHITECTURE.md#where-a-first-reading-starts) for an operation, [PARAMETERS.md](PARAMETERS.md#read-and-change-one) for a setting |
 | What does the stack look like at a glance, from the VFS to the block layer? | [ARCHITECTURE.md](ARCHITECTURE.md) (the diagram), [IO_MODEL.md](IO_MODEL.md) (DIO detail) |
 | What does the DIO layer do on Linux, and which sizes are the format's? | [IO_MODEL.md](IO_MODEL.md) |
 | What did this port change in one carried file, and why? | [PORT_DIFFERENCES.md](PORT_DIFFERENCES.md) |
@@ -74,11 +76,13 @@ What exists, what comes next, and how work reaches other trees.
 |---|---|
 | What does the driver do today, and what read it? | [README.status.md](README.status.md) |
 | What are the milestones, and where is the tree against them? | [README.roadmap.md](README.roadmap.md) |
+| What does each step after 1.1 contain? | [ROADMAP_STEPS.md](ROADMAP_STEPS.md) |
 | What landed, in which commit, verified by what? | [../CHANGELOG.md](../CHANGELOG.md) |
 | What does a release promise, and which are tagged? | [RELEASE_POLICY.md](RELEASE_POLICY.md) |
 | How is the carried core kept in step with upstream after a release? | [README.maintenance.md](README.maintenance.md) |
 | How does work found here go back to DragonFly and the BSD ports? | [UPSTREAM_ENGAGEMENT.md](UPSTREAM_ENGAGEMENT.md) |
 | What is staged for upstream, and where does each item stand against their head? | [upstream/README-provenance.md](upstream/README-provenance.md) |
+| What does each write-up for DragonFly and the BSD ports say, one file for each fault? | the folder [upstream/](upstream/) |
 
 ## Look something up in the past
 
@@ -87,9 +91,17 @@ Kept as it was written. None of these pages says what holds today.
 | question | file |
 |---|---|
 | What was measured, when, with what, and what did it find? | [history/verification-record.md](history/verification-record.md) |
+| Can a stranger work from these pages, and who tried? | [reports/documentation-2026-12-31.md](reports/documentation-2026-12-31.md) |
 | How were the cluster's parts built, and which run read each? | [history/cluster-build-up.md](history/cluster-build-up.md) |
+| How did each test come to be, and what was wrong with it? | [history/testing-notes.md](history/testing-notes.md) |
+| Which counts is each script judged by, and what did it read on the way? | [history/harness-notes.md](history/harness-notes.md) |
+| How did the count of style findings grow, and why? | [history/style-counts.md](history/style-counts.md) |
+| How was each milestone up to 1.0 met, and why was each decision taken? | [history/roadmap-met.md](history/roadmap-met.md) |
+| What was measured, tried and argued before each decision on the port? | [history/porting-decisions.md](history/porting-decisions.md) |
+| Which notes on the port's decisions are out of date? | [history/porting-notes.md](history/porting-notes.md) |
+| What did the status page say about its own numbers? | [history/status-notes.md](history/status-notes.md) |
 | Which designs of the cluster protocol were tried and refused, and why? | [history/cluster-note-reviews.md](history/cluster-note-reviews.md) |
-| What is not verified, what is not measured, and what is missing before a root filesystem? | [readiness-audit-2026-09-25.md](readiness-audit-2026-09-25.md) |
+| What was not verified and not measured in September 2026? | [history/readiness-audit-2026-09-25.md](history/readiness-audit-2026-09-25.md) |
 | What did the lockdep report of the full-volume defect look like? | [enospc-lockdep.txt](enospc-lockdep.txt) |
 | What was the history rewrite, and how does an old hash map to a new one? | [history/README.md](history/README.md) |
 | What did the port plan, API map, license and portability audits say before the import? | [research/README.md](research/README.md) |

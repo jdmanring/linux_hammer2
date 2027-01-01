@@ -1,23 +1,29 @@
-# Cache coherency: what CCMS was, and what completing it has to prove
+# Cache coherency (CCMS): what it was, and why it is not built
 
-The P3 design note. The completion plan's row reads "cache coherency
-(CCMS): a design note before any code", and the roadmap's own rule says a
-decision that would change distributed commit semantics stops here. This
-document is that stop. It carries no code and proposes no patch: it fixes
-what the original protocol is, what the port carries today, which parts of
-the original are recoverable and which are not, and what each alternative
-would have to prove before it is written.
+CCMS was to let several computers cache the same file and tell each other when a
+copy went stale. DragonFly began it and took it out of its build in March 2015.
+**Nothing of it runs here or in DragonFly.** One piece is carried, a lock that
+only its own test takes (`hammer2_ccms.c`; [CCMS_TRANSITIONS.md](CCMS_TRANSITIONS.md)). A
+cluster of this driver works without it, by letting one computer write at a time
+([LEASE_PROTOCOL_DESIGN.md](LEASE_PROTOCOL_DESIGN.md)).
 
-Read against the DragonFly clone at `250a8b4`, the forge, and Dillon's 2015
-design document, on 2026-10-10 and 2026-10-11. P3 was closed on this note
-on 2026-10-10 and reopened on 2026-10-11: the work queue's exit criteria
-for it are a transition matrix, concurrent access tests, lockdep and a
-provenance record, and the note met one of the four. It closed again on
-2026-10-11 on all four: `doc/CCMS_TRANSITIONS.md`, `test-ccms-lock.sh`,
-and `script/ccms-lockdep.sh` on the debug and KASAN kernels. That covers
-the carried thread lock; the coherency half is not written in any tree.
+This page records what is known of the original and what somebody would have to
+prove who completes it.
 
-## The finding that makes this note necessary
+| question | section |
+|---|---|
+| What happened to the original code? | [What became of the original](#what-became-of-the-original) |
+| Which states and locks did the design have? | [What the original defines](#what-the-original-defines) |
+| What is in this tree? | [What the port carries today](#what-the-port-carries-today) |
+| Which ways are there to build it, and what speaks against each? | [Alternatives](#alternatives-and-what-each-would-have-to-prove) |
+| What is still open? | [What this note does not settle](#what-this-note-does-not-settle) |
+
+The sources are DragonFly at `250a8b4` and Dillon's design document of 2015, read
+on 2026-10-10 and 2026-10-11. `script/test-ccms-lock.sh` and
+`script/ccms-lockdep.sh` test the carried lock. "P3", "P8" and the like are steps
+of the project's plan ([GLOSSARY.md](GLOSSARY.md)).
+
+## What became of the original
 
 The plan's P3 asked for the MESI state machine in `hammer2_ccms.c` to be
 ported. There is no state machine to port. DragonFly took the file out of
@@ -263,7 +269,7 @@ chose, and a port can follow it. The data half has none, and the port's
 already has a parent, so it is where a range state would go. That is the
 larger change of the two: it puts a state field on a structure the core
 allocates and frees on every block, and the chain is the hottest structure
-in the driver. The churn reading the roadmap records (twenty thousand
+in the driver. The churn reading in `doc/history/roadmap-met.md` (twenty thousand
 files under a hundred directories, four writers, create 12 to 13 s) is
 the control that would move if the field cost anything.
 
@@ -331,21 +337,20 @@ the masters grants one of them the term it writes in
 policy is a knob the design explicitly leaves to administration and the
 port can defer. What is *not* open is the protocol's shape.
 
-"Runs under the Quorum protocol" is worth reading precisely, because it
-is the sentence that closes the question. The document's own
-`QUORUM OPERATIONS` section says the quorum is masters voting *amongst
-themselves* for commit, with the client excluded from that path on an
-explicit argument, while the client "must still validate the quorum (and
-obtain MESI cache states)" for reads and ownership is transferred when
-"cache state ownership is shifted from one client to another," which the
-masters serialize through the same two-phase machinery. A cache grant is
-therefore not a quorum vote; it is a state transfer that the commit
-protocol orders, served by the master that owns the object. That is also
-what every comparable system does: `doc/CCMS_REFERENCE.md` surveys GFS,
-Lustre, Ceph, NFSv4, SMB2/3, GPFS and Spanner and finds coherence
-authority held per object or subtree in all of them, with the quorum
-reserved for leadership and commit. HAMMER2's answer is the field's
-answer, and a per-grant vote would be a design none of them uses.
+"Runs under the Quorum protocol" is worth reading precisely, because it is the
+sentence that closes the question. The document's own `QUORUM OPERATIONS`
+section says the quorum is masters voting *amongst themselves* for commit, with
+the client excluded from that path on an explicit argument. The client "must
+still validate the quorum (and obtain MESI cache states)" for reads. Ownership
+is transferred when "cache state ownership is shifted from one client to
+another," which the masters serialize through the same two-phase machinery. A
+cache grant is therefore not a quorum vote; it is a state transfer that the
+commit protocol orders, served by the master that owns the object. That is also
+what every comparable system does: `doc/CCMS_REFERENCE.md` surveys GFS, Lustre,
+Ceph, NFSv4, SMB2/3, GPFS and Spanner and finds coherence authority held per
+object or subtree in all of them, with the quorum reserved for leadership and
+commit. HAMMER2's answer is the field's answer, and a per-grant vote would be a
+design none of them uses.
 
 The version of this section that stood from the note's first commit until
 2026-10-10 said the original "does not make this decision for us, because
@@ -466,7 +471,7 @@ the same file, so the carried file is a lock nothing acquires. The port
 already has a recursive exclusive hold, a shared re-lock and a
 shared-to-exclusive upgrade on DragonFly's `mtx`, carried as a primitive
 of the shim's own, used by `hammer2_inode_lock_temp_release()` and
-`_restore()`, and judged on the churn reading the roadmap records.
+`_restore()`, and judged on the churn reading in `doc/history/roadmap-met.md`.
 A second recursive lock sitting under a coherency layer that does not
 exist yet is a lock with two possible futures and no present use, and the
 `mtx` already here covers what it offers. The carry happened because it
@@ -483,7 +488,7 @@ masters over the transport.
 
 What it would have to prove: that a state field on the chain does not
 cost the paths that never cluster. The chain is allocated and freed on
-every block, and the churn reading the roadmap records (twenty thousand
+every block, and the churn reading in `doc/history/roadmap-met.md` (twenty thousand
 files under a hundred directories, four writers, create 12 to 13 s) is
 the control that would move if the field did. It would also have to prove
 that a per-grant quorum round trip is affordable on the write path, and
@@ -560,13 +565,13 @@ persistent means it survives a mount rather than that it is stored in the
 format. A node that loses its state asks for it again; a node that never
 had it asks for it for the first time.
 
-The format's own cluster vocabulary is already on the media and is
-already read here: a cluster is PFS roots sharing a `pfs_clid`, which the
-mount path matches on (`hammer2_vfsops.c`, where a volume whose PFS root
-carries the same `pfs_clid` joins the mount), and the node type is a
-`pfs_types[]` entry on the PFS root, which `hammer2_cluster_check()` reads
-to count masters for its quorum. So a coherency layer adds no field to
-the media, and an old reader of this port's media sees what it sees now.
+The format's own cluster vocabulary is already on the media and is already read
+here. A cluster is PFS roots sharing a `pfs_clid`, which the mount path matches
+on (`hammer2_vfsops.c`, where a volume whose PFS root carries the same
+`pfs_clid` joins the mount). The node type is a `pfs_types[]` entry on the PFS
+root, which `hammer2_cluster_check()` reads to count masters for its quorum. So
+a coherency layer adds no field to the media, and an old reader of this port's
+media sees what it sees now.
 
 The one place that could change is if a grant had to be durable across a
 crash, which would put it in the format. The original does not do that
@@ -641,7 +646,8 @@ stops at a design note of its own under the same rule.
   and the origin table in `doc/README.status.md`.
 - The state model's invariants S6, S7 and the scenario list, from
   `proposals/hammer2-completion-handoff/HAMMER2_CLUSTER_STATE_MODEL.md`.
-- The roadmap's rules and its P3 entry, in `doc/README.roadmap.md`.
+- The roadmap's rules, in `doc/README.roadmap.md`, and the P3 entry, in
+  `doc/history/roadmap-met.md`.
 
 An earlier version of this note said `ccms_lock_get()` and
 `ccms_lock_put()` had no definition in any revision, which was wrong:
@@ -659,16 +665,20 @@ correction is written into the section rather than appended here because
 the section is a statement about the tree, which a reader consults for
 the current fact, while this list is the record of the readings.
 
-The claims this note rests on were re-read against the clone at
-`250a8b4` on the same date rather than carried forward from the first
-reading, and each resolved as recorded: `ccms_rstate_get()`'s body at
-line 508 of `94491fa098^:sys/vfs/hammer2/hammer2_ccms.c` is
-`cst->state = state;` under `/* XXX */`, the state model's point that the
-granted state is the requested state; that file is 516 lines with the
-`#if 0` blocks included; `topo_cst` is in `struct hammer2_inode` at
-`hammer2.h` line 462 with the aliasing comment above it; `data_cst[0]`
-appears in `ccms_lock_get()` at lines 117, 140, 141 and 165 and in no
-declaration in either file, which is the finding the data-state decision
-turns on; `94491fa098a9b62dd517fe5e5f0c8bf3315b9d5a` is dated 2015-03-22
-and its message carries the "used again when we get cache coherent in"
-sentence the finding quotes.
+The claims this note rests on were re-read against the clone at `250a8b4` on
+the same date rather than carried forward from the first reading, and each
+resolved as recorded:
+
+- `ccms_rstate_get()`'s body at line 508 of
+  `94491fa098^:sys/vfs/hammer2/hammer2_ccms.c` is `cst->state = state;`
+  under `/* XXX */`, the state model's point that the granted state is the
+  requested state;
+- that file is 516 lines with the `#if 0` blocks included;
+- `topo_cst` is in `struct hammer2_inode` at `hammer2.h` line 462 with the
+  aliasing comment above it;
+- `data_cst[0]` appears in `ccms_lock_get()` at lines 117, 140, 141 and 165
+  and in no declaration in either file, which is the finding the data-state
+  decision turns on;
+- `94491fa098a9b62dd517fe5e5f0c8bf3315b9d5a` is dated 2015-03-22 and its
+  message carries the "used again when we get cache coherent in" sentence
+  the finding quotes.

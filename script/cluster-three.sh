@@ -142,7 +142,7 @@
 # H2_THREE_KO loads a prebuilt HAMMER2_LOCKDEBUG module on all three in
 # place of the build, which is how a control runs. The controls, each a
 # scratch build with one rule taken out, and the check each must fail, are
-# in doc/README.testing.md.
+# in doc/history/harness-notes.md.
 #
 # A quorum of links is not a network: every guest runs on this host's one
 # clock, and nothing here measures a rate.

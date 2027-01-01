@@ -71,7 +71,7 @@
 # with the failed-copy record, one new BSD-style return in the destroy
 # helper, one in the scan's guard for an inode with no element chain, and
 # one existing freemap return that moved into braces; see
-# doc/README.kernel-style.md.
+# doc/history/style-counts.md.
 # sha256 b319d9f58cd625f093e08aaa79b3cbef9949706bf665b797dc506c3c84f35e58
 # 1280 -> 1372 on 2026-10-16 when the message core was carried: kern_dmsg.c,
 # hammer2_iocom.c and hammer2_msgops.c, 2655 lines of DragonFly's sys/kern and
@@ -82,7 +82,7 @@
 # the KDMSG_DEBUG_ARGS parameter list, two lines of trailing whitespace, one
 # 16-column conditional, two one-line `if (x) y;`, and the braces on both
 # arms of the cluster_fd intake carried verbatim from hammer2_vfsops.c.
-# doc/README.kernel-style.md has the entry.
+# doc/history/style-counts.md has the entry.
 # 1,373 to 1,375 on 2026-10-17: ->fallocate takes i_rwsem in a wrapper, and
 # the body it wraps, renamed, wraps its signature with the BSD continuation
 # indent and the wrapper returns `return (error);`, the file's own style.
@@ -103,7 +103,7 @@
 # gains DragonFly's two quorum codes, EDEADLK and ESRCH, each returned
 # positive as every errno in that function is (two rows new to the list,
 # one hit each). They are upstream's own codes, which the FreeBSD port had
-# dropped; doc/README.kernel-style.md has the entry. In the same change
+# dropped; doc/history/style-counts.md has the entry. In the same change
 # hammer2_xop_collect() took upstream's handling of the two codes, and its
 # one `return (error);` moved below the two skips, where the checker no
 # longer counts it (290 -> 289); the return itself is unchanged.
@@ -121,7 +121,7 @@
 # (463 -> 464). No category is new. The
 # tree rested at 1,413 for a few hours with a source cursor typedef and
 # five more returns, which a guest run retired the same day; see
-# doc/README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,410 to 1,420 later on 2026-10-18: the snapshot pass's idle test, verify
 # rounds and target snapshot in hammer2_synchro.c, and the copy of a PFS
 # root's fields it shares with hammer2_pfs_snapshot(). The copy's prototype
@@ -152,8 +152,8 @@
 # hammer2.h: `return is not a function` 300 -> 307, `no spaces at the start
 # of a line` 208 -> 210, `function definition argument should also have an
 # identifier name` 469 -> 475. The tree's BSD style in a file this port
-# wrote; no category is new, see README.kernel-style.md.
-# 1,444 to 1,469 for the six remote ioctls, see README.kernel-style.md.
+# wrote; no category is new, see doc/history/style-counts.md.
+# 1,444 to 1,469 for the six remote ioctls, see doc/history/style-counts.md.
 # 1,469 to 1,549 for the remote element's client side in hammer2_remote.c
 # and its marked lines in carried files: `return is not a function`
 # 314 -> 349, `function definition argument should also have an identifier
@@ -164,14 +164,14 @@
 # tree's BSD style and errno convention; no category is new.
 # 1,549 to 1,550: `no spaces at the start of a line` 229 -> 230, the range
 # check's prototype taking a second continuation line; see
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,550 to 1,555: `return is not a function` 349 -> 353 and `no spaces
 # at the start of a line` 230 -> 231, the remote element's end judged by
 # an allowlist in hammer2_remote_end() and a fed chain's error limited to
 # media errors, four `return (x);` and one prototype continuation line in
 # the port's own file. The gate had been red for five days before the
 # baseline moved, unseen because it exits 2 without a checker and no sweep ran it; the
-# hook before a push is what read it. See README.kernel-style.md.
+# hook before a push is what read it. See doc/history/style-counts.md.
 # 1,555 to 1,585: the master-side snapshot command, the two HM2 commands
 # past the descriptors and the client calls that send them. `function
 # definition argument` 492 -> 503 and `no spaces at the start of a line`
@@ -181,55 +181,55 @@
 # `-ENOTCONN` 2 -> 3, hammer2_remote_snapshot_take() refusing an empty
 # or over-long name and an element whose device is not a connection, in
 # the module's positive errno convention. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,585 to 1,587: `-EOPNOTSUPP` 6 -> 7, hammer2_pfs_snapshot() refusing
 # any snapshot on a connection device that is not the pass's, which the
 # routing control reached and KASAN read as a fault, positive by the
 # module's convention; and the unnamed-argument count 503 -> 504, the
 # prototype of hammer2_remote_connected() in BSD style. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,587 to 1,592: `quoted string split across lines` 82 -> 86, four
 # print formats split as the files' other prints are, the two `H2 READ`
 # diagnostics in hammer2_read_folio() and the `syncsnap: kept absent`
 # and `kept newer` lines in hammer2_sync_slaves(); `return is not a
 # function` 365 -> 366, one `return (x);` in hammer2_io.c from the read
 # of a block inside a larger device folio. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,592 to 1,593: `return is not a function` 366 -> 367, the `return (0);`
 # of hammer2_rcall_reply() for a frame arriving after its reply closed.
-# No category is new. See README.kernel-style.md.
+# No category is new. See doc/history/style-counts.md.
 # 1,593 to 1,594: `return is not a function` 367 -> 368, the `return (error);`
 # of hammer2_recovery_scan() for an inode whose read left no data. No
-# category is new. See README.kernel-style.md.
+# category is new. See doc/history/style-counts.md.
 # 1,594 to 1,595: `return is not a function` 368 -> 369, the errno
 # hammer2_checkpath() returns for a directory whose read left no data.
-# No category is new. See README.kernel-style.md.
+# No category is new. See doc/history/style-counts.md.
 # 1,595 to 1,594: `return is not a function` 369 -> 368. The path check's
 # return goes with its test, which could never run; the dirent test's
 # `return (0);` for an unreadable chain is now `return (chain->error != 0);`,
 # an expression checkpatch does not count; the PFS create's `return (error);`
 # for a lookup that failed other than by ENOENT is one more. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,594 to 1,596: `return is not a function` 368 -> 370, the two returns
 # of hammer2_sync_destroy() refusing a parent the flusher collapsed while
-# it was released. No category is new. See README.kernel-style.md.
+# it was released. No category is new. See doc/history/style-counts.md.
 # 1,596 to 1,598: `return is not a function` 370 -> 371 and `no spaces at
 # the start of a line` 236 -> 237, the return and the mask's continuation
-# in hammer2_sync_key_after(). No category is new. See README.kernel-style.md.
+# in hammer2_sync_key_after(). No category is new. See doc/history/style-counts.md.
 # 1,598 to 1,600: `no spaces at the start of a line` 237 -> 239, the second
 # parameter lines of hammer2_sync_narrow_ok(), 1b's choice of a narrowed
 # verify round, and hammer2_sync_narrow_alter_key(), its debug control. No
-# category is new. See README.kernel-style.md.
+# category is new. See doc/history/style-counts.md.
 # 1,600 to 1,602: `return is not a function` 371 -> 372 and `function
 # definition argument` 504 -> 505, the return and the unnamed prototype
 # argument of hammer2_remote_is_source(), which refuses a pass's source
-# snapshot any mount. No category is new. See README.kernel-style.md.
+# snapshot any mount. No category is new. See doc/history/style-counts.md.
 # 1,602 to 1,606: `return is not a function` 372 -> 375, `-ENOMEM` 4 -> 5
 # and `function definition argument` 505 -> 506, the cluster link's
 # attempt in hammer2_iocom.c (hammer2_link_claim() and the intake's refusal
 # and success) and hammer2_link_devinit()'s prototype; `braces {} are not
 # necessary for any arm` 1 -> 0, the cluster_fd= intake's arm now holding
-# its error and print. No category is new. See README.kernel-style.md.
+# its error and print. No category is new. See doc/history/style-counts.md.
 # 1,606 to 1,614: `return is not a function` 375 -> 378, `no spaces at the
 # start of a line` 239 -> 243, `function definition argument` 506 -> 507,
 # `-EOPNOTSUPP` 7 -> 8 and `-ENOMEM` 5 -> 4, the cluster link's PSK
@@ -237,255 +237,255 @@
 # the submit's refusal without NET_HANDSHAKE, the TLS module parameters'
 # and hammer2_cluster_reconnect()'s second lines, its third prototype
 # argument; the intake's ENOMEM is now assigned, not returned. No
-# category is new. See README.kernel-style.md.
+# category is new. See doc/history/style-counts.md.
 # 1,614 to 1,615: `return is not a function` 378 -> 380 and `trailing
 # whitespace` 2 -> 1, DragonFly's 7a91466016 carried into kern_dmsg.c: its
 # two kdmsg_msg_alloc() wrappers return `return (x);` as upstream wrote them,
 # and the same commit removed the trailing space after kdio_printf()'s first
 # argument in kdmsg_state_abort(). No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,650 to 1,654: the debug-build hold helper. Its prototype leaves two
 # arguments unnamed, and its non-debug macro is ((void)0) with both
 # arguments unused, the form of XFS's XFS_ERRORTAG_DELAY(). No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,654 to 1,655: the seek's blockref walk. Its XOP's typedef and its
 # backend's three unnamed prototype arguments are the carried XOPs' form;
 # the chunked scan's helpers it replaced took two continuation indents
 # and one `return (x);` with them. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,655 to 1,656: hammer2_seek_walks(), which the debug build's
 # seek_scanall parameter turns off, returns `return (x);`. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,656 to 1,659: the walk's depth argument is a continuation indent, the
 # debug build's seek_walked count adds a `return (x);` to
 # hammer2_seek_walks(), and the scan's fatal-signal check returns a
 # positive EINTR, the module's errno convention. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,659 to 1,661: the seek's vote on several MASTERs. The debug build's
 # fallback and walk counters have a non-debug macro of ((void)0), its
 # argument unused, as the hold helper's is, and the new frontend functions
-# net one more `return (x);`. No category is new. See README.kernel-style.md.
+# net one more `return (x);`. No category is new. See doc/history/style-counts.md.
 # 1,661 to 1,662: the space check's recount on the exact dirty sum
 # (hammer2_enospace_dirty()) nets one more `return (x);`. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,662 unchanged: hammer2_error_to_errno() returns a positive EIO for
 # HAMMER2_ERROR_EDEADLK, the masters disagreeing, where it returned a
 # positive EDEADLK, so one hit moves from the -EDEADLK row to the -EIO
-# row. No category is new. See README.kernel-style.md.
+# row. No category is new. See doc/history/style-counts.md.
 # 1,662 to 1,667: a write in flight told from a disagreement. The two
 # prototypes of hammer2_write_sample() and hammer2_write_wait() in
 # hammer2.h add four unnamed arguments, and the two functions net one more
-# `return (x);`. No category is new. See README.kernel-style.md.
+# `return (x);`. No category is new. See doc/history/style-counts.md.
 # 1,667 to 1,663: the order replaces the write count. Removing the two
 # prototypes takes four unnamed arguments away and the one prototype added,
 # hammer2_xop_order_init(), brings one back; removing the two functions
 # takes two `return (x);` away; the xop_gap_desc parameter's declaration
 # adds one continuation indent. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,663 to 1,668: the lookups rerun by their target. The three prototypes
 # added to hammer2.h, hammer2_xop_order_release(), hammer2_xop_rerun_begin()
 # and hammer2_xop_rerun_end(), carry four unnamed arguments, and
 # hammer2_xop_rerun_begin() returns `(ip)`. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,668 to 1,667: the rerun takes a NOFS scope on a hit, which puts braces
 # on the `if` above hammer2_xop_rerun_begin()'s `return (ip);`, and the
 # checker stops reporting that unchanged line (read by running it on both
-# versions of the file). No category is new. See README.kernel-style.md.
+# versions of the file). No category is new. See doc/history/style-counts.md.
 # 1,667 to 1,677: one fill of a block for every element. The fill's and
 # the write XOP's prototypes, less the per-element assembly's, add six
 # unnamed arguments net and three continuation indents net, and the
 # release form of the debug fill counter, HAMMER2_FILL_COUNT(v), leaves
-# its argument unused. No category is new. See README.kernel-style.md.
+# its argument unused. No category is new. See doc/history/style-counts.md.
 # 1,677, one each way: the debug build's sync_interflush helper adds a
 # continuation indent on its second parameter line, and
 # hammer2_sync_flush()'s unchanged `return (error);` is no longer reported
 # once the done-list census's `if` block sits above it (read by running
 # the checker on both versions of the file). No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,677 to 1,678: hammer2_fsync_commit(), the commit concurrent fsyncs
 # share, returns `return (error);`. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,678 to 1,679: hammer2_vop_fsync()'s `return (error1);` is flagged once
 # sb_end_intwrite() sits above it where a closing brace did (read by
 # running the checker on both versions of the file). No category is new.
-# See README.kernel-style.md.
+# See doc/history/style-counts.md.
 # 1,679 to 1,680: the prototype of hammer2_io_push_bufs() in hammer2.h
 # leaves its argument unnamed, as every prototype there does. No category
-# is new. See README.kernel-style.md.
+# is new. See doc/history/style-counts.md.
 # 1,680 to 1,681: `no spaces at the start of a line` 252 -> 253, the
 # second parameter line of hammer2_enospace_dirty(), the dirty count the
-# fault's debug print reads. No category is new. See README.kernel-style.md.
+# fault's debug print reads. No category is new. See doc/history/style-counts.md.
 # 1,681 to 1,682: `no spaces at the start of a line` 253 -> 254, the
 # second parameter line of hammer2_bdi_dirty_bytes(), the error bound a
-# cheap read returns. No category is new. See README.kernel-style.md.
+# cheap read returns. No category is new. See doc/history/style-counts.md.
 # 1,682 to 1,684: `no spaces at the start of a line` 254 -> 255 and
 # `return is not a function` 400 -> 401, the second parameter line and the
 # `return (best);` of hammer2_pfs_dirty_bytes(). No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,684 to 1,682: the PFS create ioctl's early returns under
 # hammer2_mntlk became `error = ...; goto unlock;`, so `return -EINVAL`
 # 73 -> 71 and `return -EEXIST` 4 -> 3, and the label's `return (error);`
 # moved `return is not a function` 401 -> 402. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,682 to 1,684: `no spaces at the start of a line` 255 -> 257, the
 # second lines of two module_param_named() calls for the debug build's
 # root-sync counters, wrapped as the file's other parameters are. No
-# category is new. See README.kernel-style.md.
+# category is new. See doc/history/style-counts.md.
 # 1,684 to 1,685: `no spaces at the start of a line` 257 -> 258, the
 # second parameter line of hammer2_strategy_read_copy(), which copies one folio's
-# share of a block. No category is new. See README.kernel-style.md.
+# share of a block. No category is new. See doc/history/style-counts.md.
 # 1,685 to 1,686: `return is not a function` 402 -> 403, the
 # `return (generic_fadvise(...));` of hammer2_fadvise(). No category is new.
-# See README.kernel-style.md.
+# See doc/history/style-counts.md.
 # 1,686 to 1,694: `function definition argument` 528 -> 533, the prototypes
 # of hammer2_devvp_sync() and hammer2_sync_error() in hammer2.h; `plain
 # inline is preferred over __inline` 14 -> 16, hammer2_dev_in_error() and
 # hammer2_pfs_in_error() beside the header's other inline helpers; `return
 # is not a function` 403 -> 404. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,694 to 1,695: `return is not a function` 404 -> 405, the `return (r);`
 # of hammer2_pfs_in_error(), which reads its devices inside an RCU read
 # section and so returns from one place. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,695 to 1,700: `function definition argument` 533 -> 535, the prototypes
 # of hammer2_pfs_bdev() and hammer2_debug_slot_hold() in hammer2.h;
 # `Argument 'X' is not used in function-like macro` 23 -> 25, the two
 # arguments of HAMMER2_DEBUG_SLOT_HOLD() where the debug build is off, as
 # HAMMER2_DEBUG_HOLD() beside it; `return is not a function` 405 -> 406,
 # the `return (hmp);` of hammer2_pfs_bdev(). No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,700 to 1,702: `plain inline is preferred over __inline` 16 -> 17 and
 # `return is not a function` 406 -> 407, both hammer2_pfs_slot_is_conn()
 # in hammer2.h, written as hammer2_pfs_in_error() above it is. No category
-# is new. See README.kernel-style.md.
+# is new. See doc/history/style-counts.md.
 # 1,702 to 1,704: `quoted string split across lines` 86 -> 87 and `return
 # is not a function` 407 -> 408, both in hammer2_sync_pass_snap(): the
 # line printed when a pass deletes a snapshot an earlier delete left, and
 # the `return (0);` that puts the pass off while the lock is held. No
-# category is new. See README.kernel-style.md.
+# category is new. See doc/history/style-counts.md.
 # 1,704 to 1,707: `function definition argument` 535 -> 536 and `return
 # is not a function` 408 -> 410, the prototype of
 # hammer2_chain_setmodified() in hammer2.h and two of its returns, the
-# first and the last. No category is new. See README.kernel-style.md.
+# first and the last. No category is new. See doc/history/style-counts.md.
 # 1,707 to 1,709: `function definition argument` 536 -> 537 and `return
 # is not a function` 410 -> 411, the seventh argument of
 # hammer2_pfs_snapshot() in its hammer2.h prototype and the return of
-# hammer2_snap_queued(). No category is new. See README.kernel-style.md.
+# hammer2_snap_queued(). No category is new. See doc/history/style-counts.md.
 # 1,709 to 1,714: `function definition argument` 537 -> 541 and `return
 # is not a function` 411 -> 412, the prototypes of
 # hammer2_veto_hook_take() and hammer2_veto_hook_writer() in hammer2.h,
 # four unnamed arguments, and one return of the first. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,714 to 1,717: `function definition argument` 541 -> 542 and `return
 # is not a function` 412 -> 414, the prototype of
 # hammer2_sync_setflush() in hammer2.h and the returns of the
 # sync_freeze parameter's two handlers. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,717 to 1,743: lever 2's skip. `function definition argument` 542 ->
 # 556 are the two seven-argument prototypes of hammer2_chain_lookup_prune()
 # and hammer2_chain_next_prune() in hammer2.h; `no spaces at the start of a
 # line` 258 -> 268 are the continuation lines of those prototypes and of the
 # four definitions in hammer2_chain.c; `quoted string split across lines`
 # 87 -> 89 are the ranges line and the overlapping-range line in
-# hammer2_synchro.c. No category is new. See README.kernel-style.md.
+# hammer2_synchro.c. No category is new. See doc/history/style-counts.md.
 # 1,743 to 1,747: lever 2 over the wire. `function definition argument`
 # 556 -> 557 is hammer2_remote_snapshot_take()'s new out-parameter in
 # hammer2.h; `no spaces at the start of a line` 268 -> 270 are the
 # continuation lines that parameter adds to it and to
 # hammer2_remote_snapshot() in hammer2_remote.c; `return is not a
 # function` 414 -> 415 is hammer2_remote_prune_tid()'s return. No
-# category is new. See README.kernel-style.md.
+# category is new. See doc/history/style-counts.md.
 # 1,747 to 1,749: the inode-set ioctl's two refusals return EINVAL
 # positive, the module's errno convention; `return of an errno should
 # typically be negative (ie: return -EINVAL)` 71 -> 73. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,749 to 1,750: REMOTE_REP answers EROFS on a read-only device,
 # positive by the module's convention; `return of an errno should
 # typically be negative (ie: return -EROFS)` 12 -> 13. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,750 to 1,760: the ten writing ioctls answer EIO on a device in
 # error, positive by the module's convention; `return of an errno should
 # typically be negative (ie: return -EIO)` 16 -> 26. No category is new.
-# See README.kernel-style.md.
+# See doc/history/style-counts.md.
 # 1,760 to 1,773: the lease record's two functions, the replica's
 # level written at a verified pass and the record read under the
 # voldata lock, in BSD style: two prototypes with three unnamed
 # arguments each (6), continuation lines indented by spaces (5), one
 # debug print split across lines, one `return (x);`. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,773 to 1,782: the lease grant, its prototype and its debug-build
 # parameter: two unnamed prototype arguments, one continuation line
 # indented by spaces, two `return (x);`, and two EIO, an ENOENT and an
 # EROFS returned positive. No category is new. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,782 to 1,787: the debug-build cache flush failure and the device mark
 # on a failed cache flush, with their prototypes: three unnamed prototype
 # arguments, one `return (x);`, and one EIO returned positive. No
-# category is new. See README.kernel-style.md.
+# category is new. See doc/history/style-counts.md.
 # 1,787 to 1,789: the lease grant's bound on how far a term may move:
 # one `return (x);` and one ERANGE returned positive, ERANGE new to the
-# positive-errno category. See README.kernel-style.md.
+# positive-errno category. See doc/history/style-counts.md.
 # 1,789 to 1,813: the lease commands, LEASEREC and LEASETERM, and the
 # key-bound link test they ask: twelve unnamed prototype arguments in
 # hammer2.h, seven continuation lines indented by spaces and five
 # `return (x);` in hammer2_remote.c and hammer2_iocom.c. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,813 to 1,824: the election, hammer2_lease_elect(), and the lookup of
 # its PFS by ticket after each ask: one unnamed prototype argument in
 # hammer2.h, three continuation lines indented by spaces, five
 # `return (x);`, and one EBUSY and one ENOENT returned positive in
-# hammer2_remote.c. No category is new. See README.kernel-style.md.
+# hammer2_remote.c. No category is new. See doc/history/style-counts.md.
 # 1,824 to 1,826: the read-write mount that asks for the term. In
 # hammer2.h three unnamed prototype arguments are new, in
 # hammer2_lease_member() and hammer2_remote_detach_why(), and one is gone:
 # hammer2_lease_elect()'s prototype, now with a flags argument, no longer
-# draws the warning. No category is new. See README.kernel-style.md.
+# draws the warning. No category is new. See doc/history/style-counts.md.
 # 1,826 to 1,825: the replica's mount. hammer2_lease_member()'s prototype
 # in hammer2.h gains an unnamed argument, and two `return (error);`,
 # unchanged, at the ends of REMOTE_ADD and REMOTE_DEL in hammer2_ioctl.c no
 # longer draw the warning now that a block precedes each. No category is
-# new. See README.kernel-style.md.
+# new. See doc/history/style-counts.md.
 # 1,825 to 1,826: the local join. hammer2_pfsalloc()'s refusal of a
 # member's second element returns with one `return (pmp);`; the
 # election's refusal of two local masters and pfs-create's of a member's
 # cluster id leave by their functions' own exits. No category is new.
-# See README.kernel-style.md.
+# See doc/history/style-counts.md.
 # 1,826 to 1,828: the member's own thread. hammer2_lease_thr_start()'s
 # prototype in hammer2.h draws an unnamed argument, and the member test's
 # slot, factored out as hammer2_lease_slot(), returns it with one
-# `return (i);`. No category is new. See README.kernel-style.md.
+# `return (i);`. No category is new. See doc/history/style-counts.md.
 # 1,828 to 1,829: the replica's refused live pass. hammer2_sync_pass_live()
 # returns with one `return (0);` on a lease replica; its other return and
 # the four call sites it replaces draw what they drew before. No category
-# is new. See README.kernel-style.md.
+# is new. See doc/history/style-counts.md.
 # 1,829 to 1,830: the replica's commit. hammer2_fsync_commit()'s prototype,
 # now in hammer2.h for the sync thread, draws an unnamed argument. No
-# category is new. See README.kernel-style.md.
+# category is new. See doc/history/style-counts.md.
 # 1,830 to 1,839: the replica's VERIFIED. hammer2_lease_verified()'s
 # prototype draws three unnamed arguments, the credit's and the sender's
 # continuation lines two, their returns three `return (x);`, and the
 # credit's refusal one `return (EALREADY);`, the recorded positive-errno
 # convention under an errno the message had not named before; the
-# VSKEW control drives that arm. See README.kernel-style.md.
+# VSKEW control drives that arm. See doc/history/style-counts.md.
 # 1,839 to 1,844: the holder's fsync wait. hammer2_lease_ack_wait()'s
 # prototype draws two unnamed arguments and hammer2_fsync_commit()'s new
 # ticket argument one, and two of the wait's returns `return (x);`. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,844 to 1,850: the device gate for a frozen PFS. hammer2_pfs_wbegin()
 # and hammer2_pfs_wend() prototypes draw three unnamed arguments, the
 # ioctl gate's continuation line one, the returns one `return (x);` and
 # two `return (EBUSY);` in the recorded positive-errno convention, both
 # driven by the frozen cell; the thread's braces moved one hit out. See
-# README.kernel-style.md.
+# doc/history/style-counts.md.
 # 1,850 to 1,852: the holder's syncfs wait. hammer2_sync_fs_body(),
 # hammer2_sync_fs() and hammer2_sync_filesystem() replace one body with
 # three, `return is not a function` 437 -> 439, the tree's BSD style in
-# code this port wrote. See README.kernel-style.md.
+# code this port wrote. See doc/history/style-counts.md.
 # 1,852 to 1,858: the holder's reserve reading its replica's room (F1).
 # hammer2_lease_enospace() and hammer2_lease_ask()'s key_end add four
 # unnamed prototype arguments (595 -> 599), and the credit's and the
 # helper's definitions two KNF continuation lines (289 -> 291), the tree's
-# BSD style in code this port wrote. See README.kernel-style.md.
+# BSD style in code this port wrote. See doc/history/style-counts.md.
 # 1,858 to 1,861: a promoted write's commit without the lease's wait.
 # hammer2_fsync_file() takes the vop's body, whose new prototype and the
 # write path's call add two KNF continuation lines (291 -> 293), and the
@@ -495,71 +495,74 @@
 # unnamed prototype arguments (599 -> 604), the new functions four
 # `return (x);` (440 -> 444), and the reply record's static assertion one
 # KNF continuation line (293 -> 294), the tree's BSD style in code this
-# port wrote. See README.kernel-style.md.
+# port wrote. See doc/history/style-counts.md.
 # 1,871 to 1,874: the lease holder's bound (row 8c, part b). The age a
 # lapse line prints and the renewal callback's refusal arm add two
 # `return (x);` (444 -> 446), and the debug build's renewal hold parameter
 # one KNF continuation line (294 -> 295), as the lease parameters beside
-# it. See README.kernel-style.md.
+# it. See doc/history/style-counts.md.
 # 1,874 to 1,882: the voter's wait (row 8c, part c). Two new definitions
 # add two KNF continuation lines (295 -> 297), the wait, the promise's
 # test and the holder's refusal three `return (x);` (446 -> 449), and the
 # module's positive errno convention two EAGAIN returns (4 -> 6) and the
-# election's one EINTR (2 -> 3). See README.kernel-style.md.
+# election's one EINTR (2 -> 3). See doc/history/style-counts.md.
 # 1,882 to 1,883: lever 2's audit (N8d). The debug build's slave-key
 # alter adds one KNF continuation line (297 -> 298), as the narrowing's
-# alter beside it. See README.kernel-style.md.
+# alter beside it. See doc/history/style-counts.md.
 # 1,883 to 1,894: the snapshot deferral's repoint. Unnamed prototype
 # arguments 604 -> 608, continuation lines 298 -> 300, split strings 90 ->
 # 92, `return (x);` 449 -> 450, positive EAGAIN 6 -> 7 and ENOENT 7 -> 8.
-# See README.kernel-style.md.
+# See doc/history/style-counts.md.
 # 1,894 to 1,898: the live deferral's try of a held inode. `return (x);`
 # 450 -> 451, split strings 92 -> 94, unused macro arguments 25 -> 26.
-# See README.kernel-style.md.
+# See doc/history/style-counts.md.
 # 1,898 to 1,901: step 7b's term check at the level record. Unnamed
 # prototype arguments 608 -> 609, `return (x);` 451 -> 452, and ESTALE
 # returned positive by the module's errno convention, a new row of an
-# existing class. See README.kernel-style.md.
+# existing class. See doc/history/style-counts.md.
 # 1,901 to 1,902: the snapshot pass's lease row read out of line.
 # Continuation lines 300 -> 301, hammer2_sync_lease_rec()'s second
-# prototype line. See README.kernel-style.md.
+# prototype line. See doc/history/style-counts.md.
 # 1,937 to 1,938: the lease commit's device lookup answers ENOENT
-# positive (row 8, increment 2). See README.kernel-style.md.
+# positive (row 8, increment 2). See doc/history/style-counts.md.
 # 1,938 to 1,953: rule 2's demotion and the registration retry (row 8,
 # increment 3): four return (x);, two continuation lines, eight unnamed
-# prototype arguments and one positive ENOTCONN. See README.kernel-style.md.
+# prototype arguments and one positive ENOTCONN. See doc/history/style-counts.md.
 # 1,956 to 1,957: the idle compare read again after each credit, one
-# return (x); in hammer2_lease_acked_root(). See README.kernel-style.md.
+# return (x); in hammer2_lease_acked_root(). See doc/history/style-counts.md.
 # 2,016 to 2,017: the lease's clock, one return (x); in
-# hammer2_lease_now(). See README.kernel-style.md.
+# hammer2_lease_now(). See doc/history/style-counts.md.
 # 2,017 to 2,018: `no spaces at the start of a line` 328 -> 329, the
 # continuation of dmsg_abort_hold_ms's module_param_named().  A debug
 # build's parameter, indented as the others.
 # 2,018 to 2,019: a removal's own test of the reserve, one return (x); in
-# hammer2_remove_refused(). See README.kernel-style.md.
+# hammer2_remove_refused(). See doc/history/style-counts.md.
 # 2,019 to 2,020: the pass's test for room gives a device back first, so its
-# return (0); stands alone. See README.kernel-style.md.
+# return (0); stands alone. See doc/history/style-counts.md.
 # 2,020 to 2,022: growfs refuses a folio smaller than a header copy, one
-# return (EIO); in two rows. See README.kernel-style.md.
+# return (EIO); in two rows. See doc/history/style-counts.md.
 # 2,022 to 2,025: `return is not a function` 495 -> 496, the return of
 # kdmsg_msg_alloc_open(), and `no spaces at the start of a line` 329 -> 331,
-# two debug holds. See README.kernel-style.md.
+# two debug holds. See doc/history/style-counts.md.
 # 2,025 to 2,078: a member's reread after another host wrote, membership and
-# the files from before a term. See README.kernel-style.md.
+# the files from before a term. See doc/history/style-counts.md.
 # 2,078 to 2,087: a renewal for each lease cluster of a link, and two
-# clusters on one host. See README.kernel-style.md.
+# clusters on one host. See doc/history/style-counts.md.
+# 2,492 to 2,589: the save log, page sums, the sync's helpers and what else 1.0.194
+# adds. See doc/history/style-counts.md.
 38 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 3 Avoid unnecessary line continuations
 2 Block comments should align the * on each line
 1 Block comments use * on subsequent lines
+1 Comparisons should place the constant on the right side of the test
 11 Consider removing the code enclosed by this #if 0 and its #endif
 1 LINUX_VERSION_CODE should be avoided, code should be for the version to which it is merged
 2 Macros starting with if should be enclosed by a do - while loop to avoid possible if/else logic defects
 5 Macros with complex values should be enclosed in parentheses
-16 Misplaced SPDX-License-Identifier tag - use line 1 instead
+17 Misplaced SPDX-License-Identifier tag - use line 1 instead
 2 Missing a blank line after declarations
-22 Missing or malformed SPDX-License-Identifier tag in line 1
+23 Missing or malformed SPDX-License-Identifier tag in line 1
 1 Possible comma where semicolon could be used
 3 Possible repeated word: 'X'
 1 Prefer 'X' to bare use of 'X'
@@ -575,13 +578,13 @@
 1 do not initialise statics to 0
 28 do not use assignment in if condition
 3 else is not generally useful after a break or return
-819 function definition argument 'X' should also have an identifier name
+873 function definition argument 'X' should also have an identifier name
 2 need consistent spacing around 'X' (ctx:WxO)
 25 plain inline is preferred over __inline
 5 please, no space before tabs
-449 please, no spaces at the start of a line
+457 please, no spaces at the start of a line
 94 quoted string split across lines
-620 return is not a function, parentheses are not required
+650 return is not a function, parentheses are not required
 11 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 8 return of an errno should typically be negative (ie: return -EBUSY)
@@ -595,7 +598,7 @@
 1 return of an errno should typically be negative (ie: return -EISDIR)
 1 return of an errno should typically be negative (ie: return -EKEYEXPIRED)
 9 return of an errno should typically be negative (ie: return -ENOENT)
-6 return of an errno should typically be negative (ie: return -ENOMEM)
+8 return of an errno should typically be negative (ie: return -ENOMEM)
 3 return of an errno should typically be negative (ie: return -ENOSPC)
 4 return of an errno should typically be negative (ie: return -ENOTCONN)
 1 return of an errno should typically be negative (ie: return -ENOTDIR)

@@ -1,37 +1,119 @@
 # Performance
 
-Dated readings, each with the record entry or changelog row that holds
-its run, its kernel and its caveats. A rate here is one run's reading on the
-maintainer's guests, not a benchmark; it moves with the kernel build,
-the guest and the host's load, and every figure below says which.
+How fast the module is, beside ext4 where both were read, and where each figure
+comes from. Every figure is a reading on the maintainer's virtual machines and
+not a benchmark. It moves with the kernel build, the machine and what else runs
+on it.
+
+## At a glance
+
+This table counts work, not time: the instructions that the processor of the whole
+machine carried out for one operation, in thousands. Fewer is better. Times are in
+the sections after it. This is the fairest comparison there is today,
+since it does not depend on the disk or on other programs. HAMMER2 checks
+and compresses the data of files; ext4 does neither.
+
+| operation, in thousands of instructions | HAMMER2 | ext4 | the version before | HAMMER2 at |
+|---|---|---|---|---|
+| create a file of 4 KiB | 43 | 100 | 162 (1.0.182) | 1.0.185 |
+| remove it | 27 | 45 | 77 (1.0.182) | 1.0.185 |
+| `stat` a file that is not in memory | 24 | 22 | 106 (1.0.182) | 1.0.185 |
+| open and read a small file that is not in memory | 41 | 52 | 126 (1.0.182) | 1.0.185 |
+| read a file of 256 KiB that is not in memory | 126 | 253 | 489 (1.0.187) | 1.0.188 |
+| the same through a mapping | 147 | 327 | 564 (1.0.187) | 1.0.188 |
+| the same with `sendfile` | 132 | 257 | 495 (1.0.187) | 1.0.188 |
+| read 1 MiB of a big file in order, not in memory | 157 | 40 | 153 (1.0.188) | 1.0.189 |
+| read 64 KiB of it at random | 43 | 72 | 130 (1.0.187) | 1.0.188 |
+| read 4 KiB of it at random | 33 | 19 | 63 (1.0.186) | 1.0.187 |
+| the same by 32 threads | 21 | 11 | 35 (1.0.186) | 1.0.187 |
+| write 1 MiB in order | 379 | 562 | 419 (1.0.188) | 1.0.189 |
+| the same by four threads | 377 | 585 | 434 (1.0.188) | 1.0.189 |
+| write over 1 MiB | 368 | 572 | 437 (1.0.188) | 1.0.189 |
+| write 1 MiB whose blocks repeat | 397 | 588 | 423 (1.0.188) | 1.0.189 |
+| write 1 MiB that the volume holds already | 418 | 581 | 1,695 (1.0.186) | 1.0.187 |
+| change 4 KiB at random | 10.2 | 17.4 | 11.7 (1.0.187) | 1.0.188 |
+| save 4 KiB with `fsync` | 198 | 88 | 212 (1.0.187) | 1.0.188 |
+| the same after a pass over 20,000 small files | 209 | 93 | 375 (1.0.187) | 1.0.188 |
+| add 4 KiB to a log of less than 64 KiB and save it | 227 | 157 | 400 (1.0.190) | 1.0.191 |
+| the same with a longer log | 289 | 272 | 304 (1.0.190) | 1.0.191 |
+| `sync` after 20,000 new files | 794,000 | 593,000 | 899,000 (1.0.187) | 1.0.188 |
+| `sync` after 20,000 small changes | 153,000 | 26,000 | 178,000 (1.0.185) | 1.0.189 |
+| `sync` after 50,000 changes at random | 204,000 | 15,000 | 403,000 (1.0.187) | 1.0.188 |
+
+One thread unless the row says otherwise, on the release kernel
+`h2release-7.4tls`, 2026-12-28 and 2026-12-29: medians of seven rounds, five for the
+last row and three for the log. The record's entries are "Where the time of an operation goes, and a
+drop that lost a save", "A block read, checked and written with less work", "Files
+of a few hundred kilobytes, scattered changes and the syncs after them", "Where a
+writeback looks, and a replica asked at the start of a save" and "A save that waits
+for its own file, and a `sync` that ends".
+
+In short: writing, and reading files up to some hundred kilobytes, takes less work
+than on ext4. Reading a big file, small random reads, saves and a `sync` after
+many small changes take more.
+
+The machine was busy during those rounds, so no times were taken from them. A
+comparison in time with ext4, XFS and Btrfs is owed before version 1.1.
+
+## Saves and syncs while other programs write
+
+On a virtual disk held to 100 MB/s, version 1.0.192, 2026-12-30, three rounds
+("A save beside programs that fill a slow disk" in the record):
+
+| the other programs | | HAMMER2 | ext4 |
+|---|---|---|---|
+| write one big file and 200,000 small ones | the slowest save | 1.16 to 1.29 s | 3.6 to 6.9 s |
+| | a median save | 41 ms | 7 to 8 ms |
+| | the small files take | 13.7 to 14.1 s | 19.5 to 21.9 s |
+| | the big file's rate | 67 to 68 MB/s | 74 to 81 MB/s |
+| four of them make files of 4 KiB | the slowest save | 1.30 to 1.51 s | 0.11 to 0.16 s |
+| | files a second, with the `sync` | 15,330 | 17,630 |
+| | the longest wait of a file | 1.67 to 1.71 s | 0.15 to 0.17 s |
+
+## How long a `sync` takes
+
+Seconds for each of three `syncfs` calls in turn while programs write, version 1.0.191, one run a row; the
+longest single write of the programs is in brackets ("A save that waits for its own file, and a
+`sync` that ends"):
+
+| disk and programs | HAMMER2 | ext4 |
+|---|---|---|
+| 100 MB/s, one writes over a file | 7.0, 8.1, 8.1 s (0.1) | 7.9, 6.4, 6.6 s (6.5) |
+| 100 MB/s, one makes a file longer | 7.0, 7.4, 7.5 s (0.1) | 5.7, 5.6, 5.9 s (5.9) |
+| 100 MB/s, eight | 8.3, 12.0, 12.1 s (0.7) | 7.1, 6.9, 6.9 s (6.9) |
+| 20 MB/s, one writes over a file | 43.7, 39.3, 45.6 s (0.4) | 59.5, 30.9, 30.2 s (30.2) |
+| 20 MB/s, eight | 68.7, 70.6, 30.3 s (1.4) | 72.3, 51.8, 41.4 s (31.0) |
+
+HAMMER2 lets the programs go on writing during a `sync`, and ext4 stops them.
+
+## Older times and other readings
+
+"The record" is
+[history/verification-record.md](history/verification-record.md); the entry named
+in the last column has the run and its caveats.
 
 | what | reading | kernel | where it is recorded |
 |---|---|---|---|
-| one large file, sequential | a 512 MiB file written with `fsync` in 0.68 to 0.70 s (731 to 753 MiB/s) in five of six runs and 0.88 s in the sixth, the same at C3's commit and on 1.0.98's `src/`; read back at 5689 to 6400 MiB/s, 5.1 to 6.5 times DragonFly's own kernel reading the same file in the same run (895 to 1107), every block verified; ext4's and btrfs's write rates in those runs moved tenfold from run to run (403 to 2133, 220 to 2844), the host's cache, so they are no comparison; on 2026-09-07 the first release reading was 582 MiB/s written, against ext4's 296 and btrfs's 277 | `h2release-7.3tls`, 2026-11-12; the first reading `7.3.0-rc1-release` | the record, "The write rate re-read" and "One large file, and what the BSD buffer cache gave for free" |
-| one large file with the image on tmpfs, so that a flush costs the guest's processor and a copy | a 512 MiB file written with `fsync` at 1280, 2226 and 2327 MiB/s in three passes, against 551, 1707 and 1829 with two writebacks of one file spinning for the order, ext4 at 2133 to 2438 in both; in four such pairs the changed module is above base in ten of twelve passes, and the gain shrinks as the host's load rises; `syncfs` of the file 0.36 to 0.37 s against 0.48 with the write path's debug sample built into every kernel | `h2release-7.3tls`, 2026-12-04, the modules of `a7d9d237` and `cd66a3cd`; the `syncfs` pair 2026-12-03, `d9ec156f` and `a7d9d237` | the record, "Where a large write, its flush and a million-file tree spend their time" (`throughput.sh`) |
-| per-operation latency | median `randread4k` 43 us against ext4's 23 and btrfs's 29 (p95 65, 29, 42) on a file filled with incompressible data first; every earlier figure, 11 us against 2 and 2 at `a3421281` among them, read a sparse file's holes, which reach no device, and the same run's hole figure is 9 us against 1 and 2; median write-and-`fsync` 2384 us against ext4's 2248 and btrfs's 2454, and a batch of eight writes and one `fsync` 3366 us against 2839 and 2876 | `h2release-7.3tls`, 2026-11-28, the module of `a91e8046` | the record, "The random read pass read holes" (`latency.sh`) |
+| one large file, sequential | 512 MiB written with `fsync` at 731 to 753 MiB/s in five of six runs; read back at 5689 to 6400 MiB/s with every block checked, 5.1 to 6.5 times what DragonFly read in the same run. ext4 and btrfs moved tenfold from run to run there, with the host's cache, so they are no comparison | `h2release-7.3tls`, 2026-11-12; the first reading `7.3.0-rc1-release` | the record, "The write rate re-read" and "One large file, and what the BSD buffer cache gave for free" |
+| one large file, the image in memory | 512 MiB written with `fsync` at 1280, 2226 and 2327 MiB/s in three passes, where the module before read 551, 1707 and 1829 and ext4 2133 to 2438; `syncfs` of the file 0.36 to 0.37 s | `h2release-7.3tls`, 2026-12-04, the modules of `a7d9d237` and `cd66a3cd`; the `syncfs` pair 2026-12-03, `d9ec156f` and `a7d9d237` | the record, "Where a large write, its flush and a million-file tree spend their time" (`throughput.sh`) |
+| the time of one operation, medians | a random read of 4 KiB 43 us, ext4 23 and btrfs 29 (95 of 100 within 65, 29 and 42); a write and its `fsync` 2384 us, ext4 2248 and btrfs 2454; eight writes and one `fsync` 3366 us, ext4 2839 and btrfs 2876 | `h2release-7.3tls`, 2026-11-28, the module of `a91e8046` | the record, "The random read pass read holes" (`latency.sh`) |
 | a small file written and `fsync`ed on a lease holder, answered once the other master has verified and committed it | time from one answer to the next, one file after another: median 38.7 ms with one guest as the holder (p95 332, slowest 612) and 23.9 ms with the other (p95 32.5, slowest 74), each over about 100 files; a mount without a lease answers the same write in 2.4 ms, the row above | two guests on one host over TLS through the harness's relay, `h2release-7.4tls`, 2026-12-22, one run beside three other pairs of guests | `cluster-wire.sh` with `H2_LEASE=healthy` |
-| a whole 64 KiB block read cold, and advice to read one | median `randread64k` 51 to 56 us against ext4's 36 to 38 and btrfs's 46 to 48; a `WILLNEED` of the block and then the read of it 54 to 55 us against 36 to 37 and 46 to 48; the advisory call by itself 10 us against 12 to 13 and 15; the same runs' `randread4k` median 39 to 43 us against 23 and 30 to 32 | `h2release-7.3tls`, 2026-11-28, three repeats, the module of `f0eae524` | the record, "A readahead window read each block once a page, and advice waited for its read" (`latency.sh`) |
-| small files in one directory, 20,000 created with 4 KiB each, stat()ed cold and unlinked | median create 22 to 31 us against ext4's 19 and btrfs's 17; cold `stat` 13 us against 5 and 4, of which 6.9 us is the check of four 16 KiB indirect blocks and the inode, freed and read again at every lookup as on DragonFly; unlink 6 us against 8 and 16; the slowest create 15.8 to 17.3 ms in three repeats of five; the same runs' `randread4k` median 39 to 41 us with `ae15c609`'s readahead in the caller | `h2release-7.3tls`, 2026-11-28, five repeats, the module of `ae15c609` | the record, "Where small-file create, cold stat and unlink spend their time" (`latency.sh`) |
-| a Nix closure copied in by one writer and read cold, 531 store paths, 35,701 files, 3.48 GB | `cp -a` in 17 s and a sync of 1 s against ext4's 10 and 6; in whole seconds, a walk of 52,364 entries 0 s against squashfs's 0, erofs's 1 and ext4's 1; a full read 1 s against 1, 2 and 1; a hashed read of every file 5 s against 7, 5 and 3; every hash the source's on all four | `h2release-7.3tls`, 2026-12-03, one run, the `src/` of `dc6df035` | the record, "What a mask of checked blocks would save a cold lookup, and the closure on the release build" (`nix-closure.sh`) |
-| a million files | written by four writers in 248 s and counted on both sides | debug build, kmemleak off, September 2026 | the record, "A million files, and where the writer stopped" |
+| a whole 64 KiB block read cold, and advice to read one | a random read of 64 KiB 51 to 56 us, ext4 36 to 38 and btrfs 46 to 48; `WILLNEED` of the block and then its read 54 to 55 us, 36 to 37 and 46 to 48; the call by itself 10 us, 12 to 13 and 15 | `h2release-7.3tls`, 2026-11-28, three repeats, the module of `f0eae524` | the record, "A readahead window read each block once a page, and advice waited for its read" (`latency.sh`) |
+| small files in one directory, 20,000 created with 4 KiB each, stat()ed cold and unlinked | create 22 to 31 us, ext4 19 and btrfs 17; `stat` of one not in memory 13 us, 5 and 4; remove 6 us, 8 and 16; the slowest create 15.8 to 17.3 ms in three repeats of five | `h2release-7.3tls`, 2026-11-28, five repeats, the module of `ae15c609` | the record, "Where small-file create, cold stat and unlink spend their time" (`latency.sh`) |
+| a Nix closure copied in by one writer and read cold, 531 store paths, 35,701 files, 3.48 GB | `cp -a` in 17 s and a sync of 1 s, ext4 10 and 6; a walk of 52,364 entries under 1 s; a full read 1 s, ext4 1, squashfs 1 and erofs 2; a hashed read of every file 5 s, ext4 3, squashfs 7 and erofs 5; every hash the source's | `h2release-7.3tls`, 2026-12-03, one run, the `src/` of `dc6df035` | the record, "What a mask of checked blocks would save a cold lookup, and the closure on the release build" (`nix-closure.sh`) |
 | a million files, one writer | written in 52 s with `perf record` sampling every CPU, where the same run took 436 s while the harness forked a shell for each file; counted cold after a remount in 2 s, and by DragonFly in 13 and 17 s | `h2release-7.3tls`, 2026-12-03, one run each, the `src/` of `dc6df035` | the record, "Where a large write, its flush and a million-file tree spend their time" (`million-tree.sh`) |
+| a million files | written by four writers in 248 s and counted on both sides | debug build, kmemleak off, September 2026 | the record, "A million files, and where the writer stopped" |
 | mixed mapped, fsync and fdatasync writers against readers | 800 cycles, 0 failures, 2 h 39 min on the debug build and 6 h 14 min on the KASAN build | `h2debug-rc5`, `h2kasan-rc5` | the record, "The 800-cycle soak" and "The 800-cycle KASAN soak" |
 | a snapshot pass for one changed file, 1,000,000 files | 32.7 to 33.0 s carried (1.0.60); 12.7 s with lever 1 (1.0.71); 11.3 s on the TLS-capable build (1.0.72) | release build of 7.3, then `h2release-7.3tls` | `CHANGELOG.md` rows 1.0.60, 1.0.71, 1.0.72 |
 | the same at 100,000 files | 2.5 to 3.8 s carried; 0.90 to 0.95 s with lever 1; 0.82 to 0.83 s on the TLS-capable build | as above | as above |
-| the same with lever 2, the frozen shape, the three arms in one boot | at 1,000,000 files a pruned pass 11 and 13 ms, the unpruned pass with the root walk 24.3 and 23.6 s, carried 34.9 and 34.8 s; at 100,000 files 11 and 11 ms, 1.70 and 1.67 s, 2.45 and 2.47 s; the unpruned pass walks two full rounds here, two local elements having no C_N, and one full round reads 11.9 to 12.1 s at 1,000,000 and 0.84 to 0.85 s at 100,000, as at 1.0.72; slab rose about 500 MB during an unpruned pass at 1,000,000 | `h2release-7.3tls` at 7.3.8, 2026-12-17, the module of `23b2cd7e` with `HAMMER2_LOCKDEBUG` | the record, "Lever 2's rates on the release build, and the audit's interval" |
-| `SEEK_HOLE` and `SEEK_DATA` on a 16 GiB file of data, the walk | `SEEK_HOLE` 16.46 ms median of ten, against 271.7 ms on the same build with every seek forced through the scan, the lower middle of ten as the scan row's dense figures are, and 14.15 ms at `28f8495`; a cold `SEEK_HOLE`, the host's and the guest's caches dropped, 20.15 ms median of five at `28f8495`; `SEEK_DATA` from inside a 16 GiB hole 1.55 us; `SEEK_DATA` in the file's last sixteenth 7.0 us; a 64 KiB write beside a `SEEK_HOLE` loop 31.9 to 35.1 ms median over three repeats, about two seeks, since the seek holds `i_rwsem` shared for the whole call as `btrfs_file_llseek()` does; beside `SEEK_DATA` across a 16 GiB hole 13.4 to 19.3 us median, 4.8 ms worst. Since a hole seek steps over an indirect block whose count says full, at `203ce78f` beside its base `3c314916` in one batch of 2026-12-05: `SEEK_HOLE` 7.70 us against 14.02 ms; the cold `SEEK_HOLE` 0.195 ms reading 128 sectors against 19.74 ms reading 66,432; `SEEK_DATA` in the last sixteenth 7.73 us against 7.18; the write beside a `SEEK_HOLE` loop 15.6 to 18.6 us median, 4.4 ms worst, the base not run again | `h2release-7.3tls`, 2026-11-05, at `03e6855` unless named | the record, "SEEK_DATA, SEEK_HOLE and FIEMAP walk the blockref arrays" and "A hole seek steps over an indirect block whose count says full" |
-| `SEEK_HOLE` through two local MASTERs, each walking, the answer taken where the walks agree | on a 16 GiB file of data `SEEK_HOLE` 33.53 ms median of ten; a 64 KiB write beside a `SEEK_HOLE` loop through the two-master mount 5.88 ms, 15.38 ms and 66.27 ms median at 512 MiB, 4 GiB and 16 GiB, against 27.87 ms, 228.39 ms and 914.05 ms with every seek through the scan, and about 6 us alone; the elements walk in turn, so the seek is the sum of the walks and the writer waits about two of them at 4 GiB and above | `h2release-7.3tls`, 2026-11-05, the module of `b8021d9`; the scan's figures at `3169264` | the record, "Two MASTERs walk the seek and the map, and agree or fall back to the scan" |
-| `SEEK_HOLE` and `SEEK_DATA` on a 16 GiB file of data, the scan the walk replaced | `SEEK_DATA` 12.7 us, where one scan to the end of the file took 389 ms in an earlier boot; `SEEK_HOLE` 238.5 ms, linear in blocks; a 64 KiB write beside a `SEEK_HOLE` loop 6.19 to 6.21 ms median, the rwsem's 4 ms writer handoff plus one chunk, where in an earlier boot it waited out the whole seek at 494 ms; a dirty file's `SEEK_DATA` 7.7 us, where in an earlier boot a scan to the end took 386 ms, and a chunked scan that still wrote the block back 33 us; a write beside `SEEK_DATA` across a 16 GiB hole into 16 GiB of data, whose last chunk scans 1 GiB of data under one hold, 17.2 to 29.6 ms median and 34.4 to 38.1 ms worst; the harness prints `ns[n/2]`, the upper middle value, and the two dense figures, split by whence by hand, are the lower middle of ten | `h2release-7.3tls`, 2026-11-04 and, for the hole-into-data figure, 2026-11-05; 1.0.86 at `1049867`, the hole-into-data figure at `999dd21` with the probe of `80ae8d0`, which keeps its writes out of that chunk | the record, "SEEK_DATA and SEEK_HOLE at scale, the page cache, FIEMAP and the remote scan" |
-| `SEEK_HOLE` and `SEEK_DATA` on a 64 MiB file of data, the scan the walk replaced | `SEEK_HOLE` 0.70 ms, median of 50, where it took 2.4 s with a scan per block; `SEEK_DATA` 0.68 ms against 5.0 ms; a 64 KiB write beside a `SEEK_HOLE` loop 5.0 to 5.9 ms median, against 3.9 to 4.9 us with no lock and 5.6 s under the lock with the slower scan; ext4 and btrfs, which also hold `i_rwsem` shared to seek, 7.9 to 10.0 us; the HAMMER2 wait is the rwsem's 4 ms writer handoff, one per write by the kernel's lock event counters | `h2release-7.3tls`, 2026-11-04 | the record, "SEEK_DATA and SEEK_HOLE: the file position, the inode lock and a scan per block" |
-| a 64 MiB file rewritten in 64 KiB blocks and synced, each block compressing to another size than it had | whole blocks to half: 66, 75 and 79 ms, 32,896 KiB of media taken and 832 KiB read, against 246, 285 and 324 ms, 98,432 KiB and 154,432 to 157,056 KiB with the block given its old size first; back to whole: 74, 87 and 120 ms and 65,664 KiB against 137, 139 and 186 ms and 98,432 KiB; at the same size, the control, 77 to 104 ms against 80 to 85 and 65,664 to 65,728 KiB in both. Three rounds a module, the image on a disk shared with other guests | `h2release-7.4tls` | the record, "A block written at another size took its media twice" |
-| the first small write into a block the cache holds one page of, after the block's dirtying went in | a 4 KiB write: median 27 to 31 us, against 2 us before the change and 54 to 66 us with a read for each missing page in place of one window; a 4 KiB store through a mapping 26 to 29 us against 1 to 2; 2 to 3 us for all three when the block is cached whole. A thousand such writes and their `fsync`: 111 to 129 ms against 77 to 88 (through a mapping 115 to 123 against 76 to 90). 45 runs on a quiet guest, no run short of room | `h2release-7.4tls` | A crash, a second disk and a refused block each lost files |
-| the processor's work for one operation, against 1.0.182 and ext4 | thousands of instructions, the whole guest, one thread, this version against 1.0.182's source and ext4: create a 4 KiB file 43 against 162 and 100, remove it 27, 77 and 45, `stat` one not in memory 24, 106 and 22, open and read one cold 41, 126 and 52, save 4 KiB with `fsync` 237, 551 and 121, write 1 MiB in order 829, 3,009 and 597, read it cold 268, 1,763 and 38, read 4 KiB cold at random 67, 134 and 26; a `sync` after 20,000 small changes 178 million, 697 and 26. The times of the run are void, the host having been busy, so every time above is an earlier version's | `h2release-7.4tls`, 2026-12-28, seven rounds, 1.0.185's `src/` but for `cc131455`, which changes an `fsync` of a directory alone | the record, "Where the time of an operation goes, and a drop that lost a save" |
-| the same for big files and random reads, against 1.0.186 and ext4 | thousands of instructions, the whole guest, one thread: write 1 MiB in order 442 against 817 and 602, write it over 448, 844 and 590, write 1 MiB the volume already holds 418, 1,695 and 581, read it cold 197, 279 and 38, read 4 KiB cold at random 33, 63 and 19, by 32 threads 21, 35 and 11. The small-file rows above did not move. The times of the run are void, the host having been busy | `h2release-7.4tls`, 2026-12-28, seven rounds, 1.0.187's `src/` | the record, "A block read, checked and written with less work" |
-| the same for files of some hundred kilobytes, scattered changes and small saves, against 1.0.187 and ext4 | thousands of instructions, the whole guest, one thread: read a 256 KiB file cold 126 against 489 and 253, through a mapping 147, 564 and 327, by `sendfile` 132, 495 and 257; read 64 KiB of a big file cold at random 43, 130 and 72; read 1 MiB in order cold 153, 170 and 39; change 4 KiB at random 10.2, 11.7 and 17.4, and the `sync` after 50,000 of those 204 million, 403 and 15; the `sync` after 20,000 new files 794 million, 899 and 593; save 4 KiB with `fsync` 198, 212 and 88, and after a pass over 20,000 small files 209, 375 and 93. Here 1.0.187 reads a big file at 170 where the row above says 197: the benchmark no longer drops the guest's own programs from memory ahead of a row. No time is given, the host having been busy | `h2release-7.4tls`, 2026-12-28, seven rounds, the last figure five, 1.0.188's `src/` | the record, "Files of a few hundred kilobytes, scattered changes and the syncs after them" |
-| the same for writes of a big file, against 1.0.188 and ext4 | thousands of instructions, the whole guest: write 1 MiB in order 379 against 419 and 562, by four threads 377, 434 and 585, write it over 368, 437 and 572, write 1 MiB whose blocks repeat 397, 423 and 588; read 4 KiB of a hole 7.2 against 7.6 and 6.2, the calling thread alone. The other rows did not move by more than their spread: a cold read of 1 MiB in order is at 157 against ext4's 40, the `sync` after 20,000 small changes at 153 million against 26. No time is given, the host having been busy | `h2release-7.4tls`, 2026-12-28, seven rounds, 1.0.189's `src/` | the record, "Where a writeback looks, and a replica asked at the start of a save" |
-| compressed files and a log saved a little at a time, against 1.0.189 | saving 4 KiB more of a growing log past its first 64 KiB with `fdatasync`, thousands of instructions: 243 against 439 for the program and 69 on ext4, 315 against 509 and 247 for the whole guest; a file that compresses, written whole, 1,280 million against 1,254 and 303, the price of compressing blocks side by side; 128 MiB of programs by zlib in 1,155 ms with eight tasks and 4,050 to 4,300 with one, 256 MiB by LZ4 in 135 and 217; 1,200 programs left to the driver's 30-second round take 59,617 KiB against 66,400; the slowest of some 10,000 saves beside that round 12 to 17 ms against 31 to 59; a cold read of 1 MiB in order without AVX-512 719 thousand against 997. ext4 compresses nothing. The times come from one guest given most of a busy host's processor | `h2release-7.4tls`, 2026-12-28, medians of five rounds for the counts, six to nine for the times | the record, "Compression that goes on, tries again and runs side by side" |
+| the same with lever 2, which skips what did not change | at 1,000,000 files a pruned pass 11 and 13 ms, one that prunes nothing 24.3 and 23.6 s in two rounds, 11.9 to 12.1 s in one; at 100,000 files 11 ms, 1.70 and 1.67 s, and 0.84 to 0.85 s | `h2release-7.3tls` at 7.3.8, 2026-12-17, the module of `23b2cd7e` with `HAMMER2_LOCKDEBUG` | the record, "Lever 2's rates on the release build, and the audit's interval" |
+| `SEEK_HOLE` and `SEEK_DATA` on a 16 GiB file of data, medians | `SEEK_HOLE` 7.70 us, and 0.195 ms with nothing in memory; `SEEK_DATA` in the last sixteenth of the file 7.73 us; a write of 64 KiB beside a loop of `SEEK_HOLE` 15.6 to 18.6 us, 4.4 ms at worst. Before index blocks that say they are full were stepped over, `SEEK_HOLE` took 14 to 16 ms, and with a scan of every block 238 to 272 ms | `h2release-7.3tls`, 2026-12-05, the module of `203ce78f`; the older figures 2026-11-04 and 2026-11-05 | the record, "SEEK_DATA, SEEK_HOLE and FIEMAP walk the blockref arrays" and "A hole seek steps over an indirect block whose count says full" |
+| `SEEK_HOLE` on a 16 GiB file of data through two local MASTERs, medians | `SEEK_HOLE` 33.53 ms, the sum of two walks; a write of 64 KiB beside a loop of them 5.88, 15.38 and 66.27 ms at 512 MiB, 4 GiB and 16 GiB, and about 6 us alone | `h2release-7.3tls`, 2026-11-05, the module of `b8021d9`; the scan's figures at `3169264` | the record, "Two MASTERs walk the seek and the map, and agree or fall back to the scan" |
+| a 64 MiB file rewritten in 64 KiB blocks and synced, each block compressing to another size than it had | whole blocks to half: 66, 75 and 79 ms with 32,896 KiB of the volume taken, where the module before took 246, 285 and 324 ms and 98,432 KiB; back to whole: 74, 87 and 120 ms and 65,664 KiB, where it took 137, 139 and 186 ms and 98,432 KiB. Three rounds a module, on a disk shared with other guests | `h2release-7.4tls` | the record, "A block written at another size took its media twice" |
+| the first small write into a block of which one page is in memory, now that the whole block is then marked as changed, medians | a 4 KiB write 27 to 31 us, 2 us before the change; a store through a mapping 26 to 29 us, 1 to 2 before; 2 to 3 us when the block is in memory whole. A thousand such writes and their `fsync` 111 to 129 ms, 77 to 88 before | `h2release-7.4tls` | the record, "A crash, a second disk and a refused block each lost files" |
+| compression side by side, and saves while it runs | 128 MiB of programs by zlib in 1,155 ms with eight tasks and 4,050 to 4,300 with one, 256 MiB by LZ4 in 135 and 217; the slowest of some 10,000 saves beside the driver's 30-second round 12 to 17 ms, 31 to 59 before; 1,200 programs stored by that round take 59,617 KiB, 66,400 before | `h2release-7.4tls`, 2026-12-28, medians of five rounds for the counts, six to nine for the times | the record, "Compression that goes on, tries again and runs side by side" |
 
-The snapshot pass is P7's synchronization, read against the thread's
-5.12 s cadence; why it matters and what comes next is P8's plan in
-`doc/README.roadmap.md`.
+A snapshot pass is one run of the thread that copies a master to a slave
+([SYNC_DESIGN.md](SYNC_DESIGN.md)). The thread looks for work every 5.12 s.
+"Carried" is DragonFly's way, before the two levers
+([GLOSSARY.md](GLOSSARY.md)) shortened it.

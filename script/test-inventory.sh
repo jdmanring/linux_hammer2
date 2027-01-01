@@ -409,12 +409,11 @@ done
 # for three days after the tree held eighteen, with every listed document
 # correct. So every document that states the present, the top level and
 # doc/, is read for the same phrase, and one carrying it must be in the set.
-# CHANGELOG.md, doc/history/ and doc/README.roadmap.md hold dated readings
-# of past trees and are not the present; doc/README.roadmap.md's live
-# sections state no count for this reason.
+# CHANGELOG.md and doc/history/ hold dated readings of past trees and are
+# not the present.
 for d in *.md doc/*.md; do
 	[ -f "$d" ] || continue
-	case " $COUNT_DOCS CHANGELOG.md doc/README.roadmap.md " in *" $d "*) continue;; esac
+	case " $COUNT_DOCS CHANGELOG.md " in *" $d "*) continue;; esac
 	stray=$(tr '\n' ' ' < "$d" | tr -s ' ' |
 		command grep -oiE "($pat) gates?" | LC_ALL=C sort -u)
 	[ -z "$stray" ] || {
@@ -1481,6 +1480,19 @@ rm -f "$leak_forms"
 	echo "       provenance check above read nothing"
 	fail=$((fail + 1)); }
 
+# Every module parameter has its row in doc/PARAMETERS.md or PARAMETERS_DEBUG.md, and every name in the
+# first cell of a row there is a parameter: 74 of the 137 had none before it.
+params=$(command grep -hoE 'module_param(_named|_named_unsafe|_array_named|_cb|_string)?\([a-z0-9_]+' src/sys/fs/hammer2/*.c | sed 's/.*(//' | sort -u)
+rows=$(sed -n 's/^| \(`[a-z0-9_`, ]*`\) |.*/\1/p' doc/PARAMETERS.md doc/PARAMETERS_DEBUG.md | tr -d '` ' | tr ',' '\n' | sort -u)
+nparam=$(printf '%s\n' "$params" | command grep -c .)
+[ "$nparam" -gt 0 ] || { echo "  FAIL src/: no module parameter found, so none was checked"; fail=$((fail+1)); }
+for p in $params; do
+	printf '%s\n' "$rows" | command grep -qx "$p" || { echo "  FAIL $p: a module parameter with no row in doc/PARAMETERS.md or doc/PARAMETERS_DEBUG.md"; fail=$((fail+1)); }
+done
+for p in $rows; do
+	printf '%s\n' "$params" | command grep -qx "$p" || { echo "  FAIL doc/PARAMETERS*.md: $p is no module parameter of src/"; fail=$((fail+1)); }
+done
+
 # The operator documents exist and doc/README.md, the index, links each. This check sat
 # after the summary line and its exit until 2026-11-01, so a missing
 # document printed FAIL and the gate still exited 0.
@@ -1561,5 +1573,5 @@ for fam in HAMMER2_INODE_ HAMMER2_CHAIN_ HAMMER2_PMPF_ HAMMER2_TRANS_; do
 	done
 done
 
-echo "inventory: $nnames $names_from, $nc source file(s), $nh header(s), $nt test file(s), $ngates gate(s), $ndefer DEFER(s), $nxrow XXX row(s), $npatch staged file(s), $nref reference row(s), $nrep report counter(s), $nring ring reader(s), $nstream streaming harness(es), $norph continued filter(s), $nleak kmemleak scanner(s), $nops operator document(s), $ntlsdocs document(s) read for a TLS claim ($ntlsclaim claim(s), $ntlscond conditional, record ${tlsrun:-none}), $nflags flag(s), $fail finding(s)"
+echo "inventory: $nnames $names_from, $nc source file(s), $nh header(s), $nt test file(s), $ngates gate(s), $ndefer DEFER(s), $nxrow XXX row(s), $npatch staged file(s), $nref reference row(s), $nrep report counter(s), $nring ring reader(s), $nstream streaming harness(es), $norph continued filter(s), $nleak kmemleak scanner(s), $nops operator document(s), $nparam module parameter(s), $ntlsdocs document(s) read for a TLS claim ($ntlsclaim claim(s), $ntlscond conditional, record ${tlsrun:-none}), $nflags flag(s), $fail finding(s)"
 [ "$fail" = 0 ] || exit 1

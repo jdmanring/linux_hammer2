@@ -47,6 +47,21 @@ digits are added:
 
 The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 
+`fsck_hammer2`, which several rows name, finds damaged blocks and names them. It
+repairs nothing, and nothing else does: a damaged file comes back from a backup
+or a snapshot. [How to run it](USER_GUIDE.md#checking-a-volume).
+
+## Lines that need nothing
+
+| line | meaning |
+|---|---|
+| `after unmount: ... inode, ... chain, ... modified, ... dio still allocated` | printed at every unmount. It counts what the module still holds in memory for all volumes. With no other HAMMER2 volume mounted the four numbers are 0; if they are not, [report it](https://github.com/jdmanring/linux_hammer2/issues) |
+| `... PFS mounts still exist` | another PFS of this volume is still mounted, so the device stays open |
+| `lost child1` to `lost child4` | a save met a block that another program was moving, and went on from its new place |
+| `scanning ...`, `bulkfree buffer ...MB`, `during bulkfree, saved chains exceeded ...` | a bulkfree scan reports how it goes |
+| `growfs partition-auto to ...`, `growfs - expand by ...` | the volume is being made larger |
+| `peer speaks DMSG_SPAN_PROTO_2`, `INITIATE SPANs`, `H2 SPAN ...`, `CONN WAS TERMINATED` | a link to another host starts, runs or ends |
+
 ## The mount is refused
 
 `mount` itself prints little. The line in the kernel log says why.
@@ -68,6 +83,10 @@ The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 | `this kernel caches at most ... bytes in one folio` | the kernel cannot hold a block of 64 KiB in one piece | use a kernel with `CONFIG_TRANSPARENT_HUGEPAGE` |
 | `the freemap could not be brought up to date after an interrupted write` | after a crash a block could not be read or is damaged. Nothing was written | mount with `-o ro` and copy the files off. [The user guide](USER_GUIDE.md#when-a-volume-mounts-read-only-and-not-read-write) goes on from there |
 | `invalid super-root`, `chain error ... reading super-root`, `failed to acquire PFS structure` | a block that the mount needs is damaged or cannot be read | check the volume with `fsck_hammer2` |
+| `PFS label "..." error ...` | the PFS is there, and a block of it is damaged or cannot be read. The digits are explained above | check the volume with `fsck_hammer2` |
+| `failed to resolve ... 2`, `ignore incomplete path ...` | the device's name is wrong | give the whole name, `/dev/sdb1@DATA` for example |
+| `failed to claim ... 16` | another program took the device while the mount ran | the same as for `failed to open ... 16` |
+| `...: I/O error`, `failed to read ...'s volume header` | the disk could not read a copy of the volume header | nothing if the mount succeeds, and look at the disk; otherwise restore from a backup |
 | `mount refused: a synchronization source` | the label is a snapshot that the cluster code is reading | mount the PFS it was taken from |
 | `read-write mount refused: a remote element is registered` | the PFS has a master on another host and no lease | mount with `-o ro` |
 | `read-write mount refused: lease ...` | the other masters did not give this one the right to write | [A cluster across hosts](USER_GUIDE.md#a-cluster-across-hosts) |
@@ -80,12 +99,17 @@ The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 | `the cache flush ... the volume header failed` | the disk refused to empty its cache. The volume has stopped | the same |
 | `device in error, block ... dropped unwritten` | follows one of the lines above that stop the volume, or a fault of the module: what was in memory is not written | the same |
 | `a block that a change goes into cannot be read (...), nothing more is committed to this volume` | a directory, a file or an index had a change waiting, and its block on the disk is damaged or does not read. The volume has stopped at its last save, so that no half of a change is saved without the other | the same. `fsck_hammer2` names the block; a file it belongs to can be removed after the next mount |
+| `chain error during flush`, `child error ... during flush lock`, `parent error ... during flush lock` | a save met a block that could not be read or is damaged. `fsync` and `sync` answer an error | act on the line before it, which names the block |
+| `fsync_error ... flush_error ... device "..."` | a save failed. One of the two codes is not 0 | act on the first line of the group |
+| `chains left over after final sync ...`, `scrapping unflushed ...` | an unmount could not save everything, after one of the lines above | the same. What was not saved is lost |
 | `blockref I/O error ... at ...` | the disk could not read a block | check the disk. The program that asked got an error |
 | `failed: chain ... meth ... mir ... mod ...` | a block does not match its check code. It is damaged, and the program that asked got an error, not wrong data | run `fsck_hammer2` on the unmounted volume, and restore the file from a backup |
 | `gave up` | a thousand damaged blocks were reported, and no more will be | the same |
-| `freemap recovery ...` | the map of free space was older than the files, and this mount brought it up to date | nothing, if no error follows. For a volume that an older version mounted, see [the user guide](USER_GUIDE.md#a-volume-that-came-through-a-crash-before-10182) |
+| `freemap recovery ...` | the map of free space was older than the files, and this mount brought it up to date | nothing, if no error follows. For a volume that an older version mounted, see [the user guide](USER_GUIDE.md#after-a-crash-under-a-version-before-10182) |
 | `device in error, see the message above` | the module met a state that must not be. It has stopped every HAMMER2 volume of this machine, so that nothing wrong is written | save the log, then restart the machine: until the module is loaded anew, no volume writes. [Report it](https://github.com/jdmanring/linux_hammer2/issues) with the lines before it |
 | `unable to fsync inode ...`, `vnode flush failed ...`, `error ... at lbase ...` | a file's data or attributes could not be written yet | look for a disk fault or a full volume near it. After `ENOSPC`, make room and save again |
+| `WARNING: ... at ... hammer2_...` with a list of functions below it | the module found a state that should not be, and gave the program an error or took a slower way | save the whole log and [report it](https://github.com/jdmanring/linux_hammer2/issues) |
+| `INFO: task ... blocked for more than ... seconds` | a program has waited that long. An `umount` first writes everything that is in memory, which takes a while on a slow disk | run `cat /proc/diskstats` twice. If the disk's numbers move, wait. If they stand still, save the log and report it |
 | `"..." is lost, error ...` | a rename failed part way, and the name could not be put back | look for the disk fault before it, and run `fsck_hammer2` |
 
 ## Space
@@ -100,6 +124,7 @@ The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 | `encountered CRC errors`, `encountered errors ... while scanning ...` | the scan met damaged blocks in the PFS it names | run `fsck_hammer2` on the unmounted volume |
 | `bulkfree removed ... files a crash left with no name` | files that were being removed at a crash are gone now | two more runs give their space back |
 | `Emergency mode enabled` | blocks may be written over in place: a power loss can damage the volume | remove what has to go, then `hammer2 emergency-mode-disable <mount>` |
+| `snapshot ... not taken, error ...`, `snapshot ... created but not written, error ...` | the snapshot failed; `00000020` is a full volume | make room, or look for the disk fault before it. Delete the snapshot if `pfs-list` shows it, and take it again |
 | `growfs - size did not change` | the volume fills its device already | enlarge the device first |
 | `growfs failure, would shrink` | a volume cannot be made smaller | make a new one and copy the files |
 | `growfs currently unsupported with multiple volumes` | only a volume on one device can grow | |
@@ -141,7 +166,7 @@ The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 | `remote element ... registered at clindex ...` | the link to another member works | nothing |
 | `remote element ... at clindex ... detached` | another member is gone, for the reason after the colon | see whether its host is up, and call again |
 | `no quorum possible` | too few masters answered for the operation | see which member is gone |
-| `cluster link refused: ... (status ...` | "the handshake failed": with `-13` on one host and `-110` on the other, their keys differ. `-110` alone: the other host did not answer in time | load the same key file on both hosts, and call from both within ten seconds |
+| `cluster link refused: the handshake failed (status ...` | one host called too late, or the keys of the two differ. The status does not tell which: both give `-110` on one host and `-13` on the other | call again from both within ten seconds. If that is refused too, load the same key file on both and call once more |
 | `cluster link refused: ...` | the link was not taken, for the reason after the colon | with `TLS`, compare the keys of the two hosts and see that `tlshd` runs on both |
 | `cluster descriptor ... refused` | the number given with `cluster_fd=` is not a connected stream socket | give the descriptor of a connected TCP socket, or call with `h2service` |
 | `HM2 peer silent for ... ms, ending the link` | the other host stopped answering | check the host and the network. The link has to be dialed again |

@@ -5,7 +5,7 @@
 # could-not-run, and this job records it as a skip and never as a pass.
 # The repository gates are POSIX sh over grep, sed and git and run on any
 # runner; they are what a documentation-only patch breaks.
-name: CI
+name: Source checks
 
 on:
   push:

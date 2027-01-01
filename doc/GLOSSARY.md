@@ -51,8 +51,10 @@ come first, then those of a cluster, of the source and of the tests.
 
 | word | meaning |
 |---|---|
+| `/* Linux */` | marks a line that this port changed in a file from DragonFly |
 | carried | taken over from DragonFly or a BSD port and kept as it was, with every change marked |
 | chain, `hammer2_chain_t` | a block reference in memory, with its parent, its children and its block once that is read |
+| `DEFER(...)` | marks something left out on purpose. The brackets say what has to happen before it is built, and `doc/README.status.md` has the list |
 | DIO, `hammer2_io_t` | the layer that reads and writes the device in buffers of 64 KiB |
 | flush | the walk that writes changed blocks from the bottom of the tree to its top. A commit is a flush that ends with the volume header |
 | handoff | the unpublished plan the cluster work was begun from. Where a design note quotes its rules or sections, the quoted text is all that a reader needs |
@@ -63,6 +65,7 @@ come first, then those of a cluster, of the source and of the tests.
 | syncer | the background work that commits a mounted PFS about every 30 seconds |
 | transaction id, `tid` | a number that rises with every change. `modify_tid` says when a block was changed, `mirror_tid` when it was written, and `update_tid` is the field a cluster compares |
 | upstream | DragonFly's HAMMER2, and Tomohiro Kusumi's ports to FreeBSD, NetBSD and OpenBSD |
+| `XXX` | marks a change in a file from DragonFly that is a compromise, as it does in the BSD ports. Not an open task |
 | XOP | one file operation, a lookup or a write for example, sent to every element of a cluster and its answers collected. A PFS that is in no cluster has one element |
 
 ## The tests

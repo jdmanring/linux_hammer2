@@ -6,15 +6,14 @@ that the port is never reported as providing a guarantee it cannot
 provide: a level is read off a run, and a level moves only when a run
 moves it.
 
-The page was read whole against the tree at 1.0.173, on Linux 7.4, and its
-lease rows and Reservation again at 1.0.178. The
-answers in "What a program may ask" are compared with a mounted volume by
+The answers in "What a program may ask" are compared with a mounted volume by
 `script/capabilities.sh`, which fails on any that differs. The scripts
-named in the rows are described in `doc/README.testing.md`, and a quoted
-title is a heading of `doc/history/verification-record.md`, where the run
-is. Every script named here has been run on 7.4, except where the row names
-an older kernel: "What a mounted volume answers, read whole at 1.0.173"
-lists the runs made for this page, and the entry of 1.0.169 the rest.
+named in the rows are described in [README.testing.md](README.testing.md), and a
+quoted title is a heading of
+[history/verification-record.md](history/verification-record.md), where the run
+is. All of them ran on Linux 7.4, except where a row names an older kernel. The
+runs made for this page as a whole are in the record under "What a mounted
+volume answers, read whole at 1.0.173".
 
 ## At a glance
 
@@ -38,9 +37,7 @@ lists the runs made for this page, and the entry of 1.0.169 the rest.
 
 ## Capabilities
 
-The names and the six levels are the vocabulary of the storage model of
-the first distribution built on this port. Nothing in this tree depends on
-that model, and a consumer maps this table to its own.
+Each row names one capability and gives it one of six levels:
 
 - **native**: provided directly, with documented semantics
 - **composed**: provided through an explicit lower layer
@@ -193,14 +190,37 @@ then fails.
 
 | option | what it does |
 |---|---|
-| `emerg` | writes over a block where it lies if no snapshot holds it, and over any block, a snapshot's too, once no new one can be allocated. File data with a check code is the exception, since another file may hold its block: it goes to a new block, and its write is refused when there is none. A cut or a crash meanwhile can corrupt the volume. It holds for the device and so for every PFS on it, and only the device's first mount sets it: a later mount succeeds without it and says so in the log. `hammer2 emergency-mode-enable` sets the same on a mounted PFS's device; on that PFS it also refuses creates, links and renames with `EROFS`, and lets attribute changes and truncation through on a full volume, which the option does not |
-| `pagesums` | keeps a sum for each 4 KiB of every uncompressed 64 KiB block written, in bytes of the block's reference that nothing else uses. A cold read of a single page then reads and checks that page alone; in random reads of 4 KiB from a memory disk one reader took 35.5 us a read against 45.6, and wrote a big file anew in 179 us a MiB against 156. The blocks keep their ordinary check code, so the volume needs no option to be read, here or elsewhere, and blocks written without the option are read as before. The sum has 28 bits: a damaged page read alone is refused but for one chance in 268 million |
+| `emerg` | writes over old blocks when a full volume has no new one. A crash meanwhile can corrupt the volume. See below |
+| `pagesums` | keeps a sum for each 4 KiB of the blocks it writes, so that a cold read of one page reads and checks that page alone. See below |
 | `savelog`, `nosavelog` | put the save log on the volume, and take it off. Under "The save log" below |
 | `cluster_fd=`, `cluster_tls=psk`, `cluster_tls_role=`, `cluster_tls_keyring=`, `cluster_tls_key=`, `cluster_tls_clid=` | hand a connected socket, and its key, to the cluster link (`doc/PACKAGING_NOTES.md`, "Userland"). They count on the device's first mount alone, and a bad descriptor or a link that fails is a line in the log and not a failed mount; `HAMMER2IOC_RECLUSTER` gives a link to a mounted device |
 | `ro`, `noatime`, `nodev` and the kernel's other general options | as on any filesystem |
 
 The module's options count on the first mount of a volume, and hold until its
 last unmount.
+
+`pagesums` in full:
+
+- The sums of an uncompressed 64 KiB block are in bytes of its reference that
+  nothing else uses. The block keeps its ordinary check code, so the volume needs no
+  option to be read, here or elsewhere, and a block written without the option is
+  read as before.
+- In random reads of 4 KiB from a memory disk one reader took 35.5 us a read
+  against 45.6. Writing a big file anew took 179 us a MiB against 156.
+- A sum has 28 bits. A damaged page that is read alone is refused but for one chance
+  in 268 million.
+
+`emerg` in full:
+
+- It writes over a block where it lies if no snapshot holds it. Once no new block
+  can be allocated it writes over any block, a snapshot's too.
+- File data with a check code is the exception, since another file may hold its
+  block. It goes to a new block, and its write is refused when there is none.
+- It holds for every PFS on the device. Only the device's first mount sets it. A
+  later mount succeeds without it and says so in the log.
+- `hammer2 emergency-mode-enable` sets the same on a mounted PFS's device. On that
+  PFS it also refuses creates, links and renames with `EROFS`, and it lets changes
+  of attributes and truncation through on a full volume, which the option does not.
 
 An option the module does not know fails the mount. A remount applies `ro`,
 `rw` and the kernel's general options; the module's own are accepted at a
