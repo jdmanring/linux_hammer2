@@ -41069,7 +41069,7 @@ Its second form waits for as many savers as the last commit had. Without it 8 sa
 - *The `emerg` mount option did nothing* (`86aa5c8a`). `refused-writes.sh` changes an inode under it and reads its place from the disk
   (`p8-notes/refused/par/emergctl.out` without the change, `emerg.out` with it).
 
-**Two faults of this version's own, found by its closing runs** and in no published version.
+**Three faults of this version's own, found before it was published.**
 
 - *A flush left changed blocks out.* `f4517e6c` sends a flush to the one child that a block has noted. A second flush among the same children
   found the note taken and went to what the first had put back. The debug build's own check named it in a run of `cluster-sync.sh`.
@@ -41080,6 +41080,10 @@ Its second form waits for as many savers as the last commit had. Without it 8 sa
   had its old bytes though `fsync` had answered 0. `small-blocks.sh` under `H2_MORE=savelog,pagesums` fails 2 of 23 checks without the change and none with
   it, on debug and KASAN (`p8-notes/refused/par/lf-small-more-ctl.out`, `lg-small-more.out`, `lgk-small-more.out`). The first form of the fix also stopped the
   volume where a later sync would have found room, and was narrowed to a page that was given up.
+- *A volume of format version 1 mounted once with a new option did not mount again.* The save log and the small blocks write version 4, where a mount
+  asks for a count of one volume, and a header of version 1 has no count. `bfb9e50b` leaves both out there. `header-refusals.sh` asks for them on such a
+  volume and mounts it again: five of its 63 checks fail without the change, one of them for the wording alone
+  (`p8-notes/refused/par/t25-header-ctl.out`), and none with it (`t25-header.out`, `t25k-header.out`).
 
-Each was reviewed by a reader who had not written it (`p8-notes/batch194/review-walk.md`, `review-log.md`). The second review asked that the volume stop
+The first two were reviewed by a reader who had not written them (`p8-notes/batch194/review-walk.md`, `review-log.md`). The second review asked that the volume stop
 only when its last PFS is unmounted. It does not, since by reading (`hammer2_flush_core()`) a commit of any other PFS takes an unmounted one's changes along and ends the record too.
