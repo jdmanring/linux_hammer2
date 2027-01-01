@@ -22,6 +22,7 @@
 # Controls (H2_KO): a module that takes the first changed page alone for changed
 # fails nine checks, one that does not undo a failed cut fails "the block before".
 #
+# H2_MORE has further options of the first mount, as savelog,pagesums.
 # H2_KO and H2_KO_OLD name modules for the guest's kernel, H2_FSX an fsx binary.
 # Needs one guest; exits 2 without it, 1 on a failed check.
 set -u
@@ -57,7 +58,7 @@ virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial h2small >/dev/nu
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$OLD" "$GUEST_SSH:/tmp/h2old.ko" && scp -q "$FSX" "$GUEST_SSH:/tmp/fsx" || void "copy"
 echo "small-blocks: module $(sha256sum "$KO" | cut -c1-16), older $(sha256sum "$OLD" | cut -c1-16)"
 
-timeout 2400 $SSH "$GUEST_SSH" sh -s <<'E2' > "$W/out" 2>&1; r=$?
+timeout 2400 $SSH "$GUEST_SSH" "MORE=${H2_MORE:-} sh -s" <<'E2' > "$W/out" 2>&1; r=$?
 l=/dev/disk/by-id/virtio-h2small; n=0; until [ -b $l ] || [ $n -ge 30 ]; do sleep 1; n=$((n + 1)); done
 d=$(readlink -f $l); m=/mnt/h2p; r=/dev/shm/h2small; P=/sys/module/hammer2/parameters
 mkdir -p $m; dmesg -C; echo h2ring-start > /dev/kmsg
@@ -106,7 +107,7 @@ P
 e() { python3 /tmp/h2p.py $r $m/f "$@"; }
 
 head -c 33554432 /dev/urandom > $r
-on /tmp/h2.ko "-o smallblocks"; cp $r $m/f; cold
+on /tmp/h2.ko "-o smallblocks${MORE:+,$MORE}"; cp $r $m/f; cold
 a=$(KiB); c=$(cat $P/pieces_cut); e pages 1; echo "400 pages took $(($(KiB) - a)) KiB"; echo "cut $([ $(($(cat $P/pieces_cut) - c)) -ge 400 ]; echo $?)"; same "changed pages"
 b=0 s=2; while [ $s -lt 26 ]; do e mix $s || b=99; cold; cmp -s $r $m/f || { b=$((b + 1)); cmp $r $m/f | head -n 1; }
 	[ $s = 12 ] && { hammer2 -s $m snapshot $m then > /dev/null 2>&1; cp $r $r.then; }; s=$((s + 1)); done

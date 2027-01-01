@@ -126,6 +126,7 @@ pages and failed that check alone.
 Whether files whose blocks are cut into pieces (`-o smallblocks`) hold what was
 written. It needs a debug build (`H2_KO`), a module without the option (`H2_KO_OLD`)
 and an fsx binary (`H2_FSX`).
+`H2_MORE=savelog,pagesums` mounts the volume with these options as well.
 
 | step | what must hold |
 |---|---|
