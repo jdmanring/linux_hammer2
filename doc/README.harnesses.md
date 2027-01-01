@@ -1179,6 +1179,22 @@ alone (kind `create`).
 Last, without the hold, a snapshot after one more root `fsync` must list the
 live root's names and keep their inodes
 
+## `stale-memory.sh`
+
+The first piece allocated in a 64 KiB block makes that block in memory without
+reading it. Up to 1.0.193 the block was not cleared and was written whole, so
+the volume's free space received what the memory had held before.
+
+The script fills most of the guest's memory with a marker and frees it. It then
+writes 3,000 files of a few bytes and 200 files of text that compresses, mounts
+the volume again and compares every file. The host counts the marker in the
+image. One is a failure.
+
+The debug and the KASAN kernel clear memory as they hand it out, which hides the
+fault, so the script refuses them (exit 2) and runs on a release kernel. Its
+control is the module whose `hammer2_bmap_alloc()` calls `hammer2_io_newnz()`:
+it left 9,359 markers where the cleared block leaves none.
+
 ## `sync-writers.sh`
 
 Aims at the tasks that write a sync's files beside the kernel's own
