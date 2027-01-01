@@ -75,7 +75,7 @@ ignores:
 | `lease_data_term` | the term this member's tree belongs to | an election won; a pass that verified |
 | `lease_flags`, `HELD` | this member wrote in `lease_data_term` | an election won sets it, a pass that verified clears it |
 | `lease_flags`, `RELEASED` | held, and a majority has the same tree | a planned handover sets it, an election won or a pass that verified clears it |
-| `lease_cut` | the last cut this member verified | a pass that verified; a release; an election, which raises it to the cut its tree holds (`hammer2_lease_cut_raise()`); the first row of a PFS that has files (1, see below) |
+| `lease_cut` | the last cut this member verified | a pass that verified; a release; an election, when a released member of the same tree recorded a higher cut (`hammer2_lease_cut_raise()`); the first row of a PFS that has files (1, see below) |
 
 `hammer2_lease_read_locked()` reads the record as the highest term, and the
 highest data term, flag and cut, over the cluster's rows, so a write that was cut
@@ -370,7 +370,7 @@ of the others has to be left, before somebody is elected.
 
 | where | call | answer |
 |---|---|---|
-| holder | `fsync`, `syncfs` | 0 once a majority has the data; `ETIMEDOUT` after `lease_ack_ms`; `EIO` once the term is lost |
+| holder | `fsync`, `syncfs` | 0 once a majority has the data; `ETIMEDOUT` after `lease_ack_ms`; `EINTR` when a signal ends the wait; `EIO` once the term is lost |
 | holder past its bound | `open`, `read`, `write`, `mmap`, a listing, every change | `EIO`; a page fault gets `SIGBUS` |
 | the same | `stat`, and the name lookup before it | still answers, from its own tree |
 | the same | a remount | `EROFS`. Only an unmount ends this state |
@@ -380,7 +380,8 @@ of the others has to be left, before somebody is elected.
 | the same | no majority answered | `ENOTCONN` |
 | the same | a promise still holds after the wait | `EAGAIN` |
 | the same | a signal during the wait | `EINTR` |
-| the same | another election of this PFS, two masters on this computer, or a tree that could not be put back | `EBUSY` |
+| the same | another election of this PFS, two masters on this computer, or a tree not put back in `lease_p3_ms` | `EBUSY` |
+| the same | a tree whose way back met an error | `EIO` |
 | the same | the disk failed | `EIO` |
 
 `EIO` from a lost term is recorded, so every open file is told once more at its
@@ -395,8 +396,9 @@ The rows are written by the operator, one computer at a time, and the
   not turned into another type except `NONE` (`EBUSY`). The term would be lost
   with it.
 - `NONE` is how a member leaves. From then on it answers no other member, and it
-  is a cluster of one. A MASTER row for that cluster is refused to it until its PFS
-  and then its rows have been deleted.
+  is a cluster of one. A MASTER row for that cluster is refused to it while its rows
+  keep the term (`hammer2_lease_left_locked()`). The PFS has to be deleted before the
+  rows; the driver does not check that it was.
 - The holder cannot leave while it holds the term.
 - The first MASTER row is refused while the PFS is mounted read-write without a
   lease, since that mount would be a second writer.
