@@ -444,6 +444,8 @@ check "hammer2_ioctl.c: invariants on"  pass src/sys/fs/hammer2/hammer2_ioctl.c 
 check "hammer2_ioctl.c: invariants off" pass src/sys/fs/hammer2/hammer2_ioctl.c $CARRIED
 check "hammer2_export.c: invariants on"  pass src/sys/fs/hammer2/hammer2_export.c -DHAMMER2_INVARIANTS
 check "hammer2_export.c: invariants off" pass src/sys/fs/hammer2/hammer2_export.c
+check "hammer2_savelog.c: invariants on"  pass src/sys/fs/hammer2/hammer2_savelog.c -DHAMMER2_INVARIANTS
+check "hammer2_savelog.c: invariants off" pass src/sys/fs/hammer2/hammer2_savelog.c
 check "hammer2_remote.c: invariants on"  pass src/sys/fs/hammer2/hammer2_remote.c -DHAMMER2_INVARIANTS
 check "hammer2_remote.c: invariants off" pass src/sys/fs/hammer2/hammer2_remote.c
 check "hammer2_synchro.c: invariants on"  pass src/sys/fs/hammer2/hammer2_synchro.c -DHAMMER2_INVARIANTS $CARRIED
@@ -484,6 +486,7 @@ check "hammer2_flush.c: lockdebug"    pass src/sys/fs/hammer2/hammer2_flush.c -D
 check "hammer2_freemap.c: lockdebug"  pass src/sys/fs/hammer2/hammer2_freemap.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS $CARRIED
 check "hammer2_iocom.c: lockdebug"    pass src/sys/fs/hammer2/hammer2_iocom.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS $CARRIED
 check "hammer2_inode.c: lockdebug"    pass src/sys/fs/hammer2/hammer2_inode.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS $CARRIED
+check "hammer2_io.c: lockdebug"       pass src/sys/fs/hammer2/hammer2_io.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS
 check "hammer2_ioctl.c: lockdebug"    pass src/sys/fs/hammer2/hammer2_ioctl.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS $CARRIED
 check "hammer2_strategy.c: lockdebug" pass src/sys/fs/hammer2/hammer2_strategy.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS
 check "hammer2_remote.c: lockdebug"   pass src/sys/fs/hammer2/hammer2_remote.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS
@@ -545,6 +548,7 @@ if [ -n "$CC2" ]; then
 		src/sys/fs/hammer2/hammer2_vnops.c \
 		src/sys/fs/hammer2/hammer2_ioctl.c \
 		src/sys/fs/hammer2/hammer2_export.c \
+		src/sys/fs/hammer2/hammer2_savelog.c \
 		src/sys/fs/hammer2/hammer2_remote.c \
 		src/sys/fs/hammer2/hammer2_synchro.c \
 		src/sys/fs/hammer2/hammer2_ccms.c \
@@ -559,7 +563,7 @@ if [ -n "$CC2" ]; then
 		# hammer2_io.c and the header TU are held to the full set,
 		# and the header TU is where the alignment is asserted.
 		case "$f" in
-		*/hammer2_io.c|*/hammer2_strategy.c|*/hammer2_export.c|*/hammer2_remote.c|test/*) carried= ;;
+		*/hammer2_io.c|*/hammer2_strategy.c|*/hammer2_export.c|*/hammer2_savelog.c|*/hammer2_remote.c|test/*) carried= ;;
 		*) carried=$CARRIED ;;
 		esac
 		"$CC2" "${CFLAGS2[@]}" $carried $ld "$f" >/tmp/h2syn2.$$ 2>&1; rc=$?

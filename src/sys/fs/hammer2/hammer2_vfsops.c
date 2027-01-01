@@ -769,8 +769,8 @@ hammer2_lease_fail_at(const char *phase, uint32_t want)
  * which is all a filesystem sees of a flush that failed.  Site 3 fails
  * the volume step's chain flush instead, as a parent modify that ran out
  * of space would: the header is skipped and nothing marks the device,
- * which only the step's failure count shows the lease commit.  Cleared
- * when it fires.  Debug build only; zero fails nothing.
+ * which only the step's failure count shows the lease commit.  Site 4 is a
+ * write of the save log, which is not made.  Cleared when it fires.  Debug build only; zero fails nothing.
  */
 static int hammer2_fail_cache_flush;
 module_param_named(fail_cache_flush, hammer2_fail_cache_flush, int, 0644);
@@ -1314,6 +1314,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */
 		hammer2_lk_init(&pmp->fsync_lock, "h2mp_fsync");	/* Linux */
 		hammer2_xspin_init(&pmp->fsync_spin, "h2mp_fsspin");	/* Linux */
+		init_rwsem(&pmp->save_gate);	/* Linux */
 		pmp->fsync_next = 1;	/* Linux */
 		init_waitqueue_head(&pmp->fsync_lead);	/* Linux */
 		init_waitqueue_head(&pmp->fsync_wq[0]);	/* Linux */
@@ -1681,6 +1682,7 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 {
 	hammer2_inode_t *iroot;
 	hammer2_chain_t *chain;
+	hammer2_dev_t *hmp;	/* Linux */
 	int i, chains_still_present = 0;
 
 	KKASSERT(!(pmp->flags & HAMMER2_PMPF_WAITING));
@@ -1695,6 +1697,9 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 	 */
 	hprintf("freeing pmp %px\n", pmp);
 #endif
+
+	TAILQ_FOREACH(hmp, &hammer2_mntlist, mntentry)	/* Linux */
+		hammer2_savelog_forget(hmp, pmp);
 
 	/* Cleanup our reference on iroot. */
 	if (pmp->flags & HAMMER2_PMPF_SPMP)
@@ -2165,6 +2170,8 @@ hammer2_init_limits(void)
 enum hammer2_param {
 	Opt_emerg,
 	Opt_pagesums,			/* Linux: hammer2_page_sums() */
+	Opt_savelog,			/* Linux: hammer2_savelog.c */
+	Opt_nosavelog,
 	Opt_cluster_fd,
 	Opt_cluster_tls,		/* Linux: the link's TLS, as RECLUSTER's */
 	Opt_cluster_tls_role,
@@ -2187,6 +2194,8 @@ static const struct constant_table hammer2_param_tls_role[] = {
 static const struct fs_parameter_spec hammer2_fs_parameters[] = {
 	fsparam_flag("emerg", Opt_emerg),
 	fsparam_flag("pagesums", Opt_pagesums),
+	fsparam_flag("savelog", Opt_savelog),
+	fsparam_flag("nosavelog", Opt_nosavelog),
 	fsparam_s32("cluster_fd", Opt_cluster_fd),
 	fsparam_enum("cluster_tls", Opt_cluster_tls, hammer2_param_tls),
 	fsparam_enum("cluster_tls_role", Opt_cluster_tls_role,
@@ -2226,6 +2235,12 @@ hammer2_parse_param(struct fs_context *fc, struct fs_parameter *param)
 		break;
 	case Opt_pagesums:
 		ctx->hflags |= HMNT2_PAGESUMS;
+		break;
+	case Opt_savelog:
+		ctx->hflags |= HMNT2_SAVELOG;
+		break;
+	case Opt_nosavelog:
+		ctx->hflags |= HMNT2_NOSAVELOG;
 		break;
 	case Opt_cluster_fd:
 		ctx->cluster_fd = result.int_32;
@@ -2732,6 +2747,8 @@ next_hmp:
 		 * inode is locked -> hammer2_inode_chain() -> lock chain
 		 */
 		hammer2_update_pmps(hmp);
+		if (hammer2_savelog_open(hmp))	/* Linux: no memory for it */
+			hprintf("save log: no memory, every save commits\n");
 		hammer2_iocom_init(hmp);
 		hammer2_bulkfree_init(hmp);
 
@@ -3092,6 +3109,11 @@ next_hmp:
 	    rdonly && hammer2_lease_replica_rows(pmp));
 	hammer2_lk_unlock(&hammer2_mntlk);
 	hstrfree(devstr);
+
+	if (!member && hammer2_savelog_mount(sb, rdonly)) {	/* Linux */
+		pmp->rdonly = 1;
+		sb->s_flags |= SB_RDONLY;
+	}
 
 	/*
 	 * Linux: the lease's read-write mount asks for the term before the
@@ -4712,7 +4734,10 @@ hammer2_reconfigure(struct fs_context *fc)
 	if (!lease) {
 		pmp->rdonly = 0;
 		hammer2_lk_unlock(&hammer2_mntlk);
-		return (0);
+		error = hammer2_savelog_mount(sb, 0);	/* Linux */
+		if (error)
+			pmp->rdonly = 1;
+		return (error);
 	}
 	hammer2_lk_unlock(&hammer2_mntlk);
 
@@ -4786,6 +4811,8 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		hammer2_lease_holder_set(pmp, 0, 0, 0);	/* Linux: after the syncs */
 		WRITE_ONCE(pmp->lease_down, 0);
 		WRITE_ONCE(pmp->lease_replica, 0);
+		pmp->savelog = NULL;	/* Linux */
+		atomic_set(&pmp->save_files, 0);
 		pmp->mp = NULL;
 		WRITE_ONCE(sb->s_fs_info, NULL);	/* Linux: hammer2_d_revalidate() */
 		hammer2_bdiuse_unlink(pmp);	/* Linux */
@@ -4830,6 +4857,7 @@ again:
 	hammer2_iocom_uninit(hmp);
 
 	hammer2_bulkfree_uninit(hmp);
+	hammer2_savelog_free(hmp);	/* Linux */
 	hammer2_chain_keep_stop(hmp);	/* Linux */
 	hammer2_pfsfree_scan(hmp, 0);
 
@@ -5190,9 +5218,12 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * is new.
 		 */
 		error = 0;
-		if (vp && READ_ONCE(ip->meta.size) > READ_ONCE(ip->sync_size)) {
+		if (vp && (READ_ONCE(ip->meta.size) > READ_ONCE(ip->sync_size) ||
+		    (ip->flags & HAMMER2_INODE_LOGGED))) {
 			hammer2_mtx_ex(&ip->lock);
-			old = ip->sync_size;
+			/* All of it where a record has what its pages have. */
+			old = ip->flags & HAMMER2_INODE_LOGGED ? 0 :
+			    ip->sync_size;
 			ip->sync_size = ip->meta.size;
 			WRITE_ONCE(ip->sync_takes, 1);	/* hammer2_save_wait() */
 			hammer2_mtx_unlock(&ip->lock);
@@ -5248,6 +5279,8 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			}
 		}
 		if (ip->flags & HAMMER2_INODE_SIDEQ) {
+			if (ip->flags & HAMMER2_INODE_LOGGED)	/* Linux */
+				hammer2_sync_mark(pmp, ip, 0);
 			hammer2_mtx_unlock(&ip->lock);
 			hammer2_inode_drop(ip);
 			if (vp)
@@ -5345,6 +5378,8 @@ flushed:
 				places[np++] = pbase;
 		}
 		hammer2_sync_error(pmp, ip, owed);	/* Linux */
+		if (owed == 0 && error == 0)
+			hammer2_save_paid(ip);		/* Linux */
 		/*
 		 * XXX Linux: ahead of the queueing below, where upstream has
 		 * it after.  A write(2) marks its file dirty with no lock of
@@ -5379,7 +5414,8 @@ flushed:
 		 */
 		if (owed & HAMMER2_ERROR_ENOSPC)
 			WRITE_ONCE(pmp->sync_short, 1);
-		if ((owed & HAMMER2_ERROR_ENOSPC) &&
+		if (((owed & HAMMER2_ERROR_ENOSPC) ||
+		    (ip->flags & HAMMER2_INODE_LOGGED)) &&
 		    pmp->mp && (pmp->mp->s_flags & SB_ACTIVE)) {
 			hammer2_inode_delayed_sideq(ip);
 			++*nowedp;
@@ -5835,6 +5871,7 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor)
 	int i, error, dorestart;	/* Linux: i */
 	hammer2_dev_t *hmp;	/* Linux */
 	int roothold = 0, rootfree = 0;	/* XXX */
+	u_int failed, written;	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 	unsigned long restarts = 0, rootrestarts = 0;
 	ktime_t holdstart = 0;
@@ -5866,6 +5903,10 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor)
 	 * HAMMER2_LOCKDEBUG.
 	 */
 	(void)hammer2_dbg_held_chains("sync_pmp entry");
+	down_write(&pmp->save_gate);	/* Linux: hammer2_savelog.c */
+	hmp = hammer2_pfs_first_bdev(pmp);
+	failed = hmp ? READ_ONCE(hmp->volflush_errors) : 0;
+	written = hmp ? READ_ONCE(hmp->volhdrs_written) : 0;
 	hammer2_trans_init(pmp, HAMMER2_TRANS_ISFLUSH);
 	debug_hprintf("FILESYSTEM SYNC BOUNDARY\n");
 	/* XXX Linux: was 0.  Asked here, where no other sync runs. */
@@ -5947,6 +5988,17 @@ restart:
 		goto restart;
 	}
 	debug_hprintf("FILESYSTEM SYNC STAGE 2 BEGIN\n");
+
+	/*
+	 * XXX Linux: a file with a record could not be flushed.  A new root
+	 * would end the record, so nothing is committed without that file.
+	 */
+	if (atomic_read(&pmp->save_files)) {
+		WRITE_ONCE(pmp->sync_short, 1);
+		errseq_set(&pmp->fsync_err, -EIO);
+		if (pmp->mp)
+			errseq_set(&pmp->mp->s_wb_err, -EIO);
+	}
 
 	/*
 	 * We have to flush the PFS root last, even if it does not appear to
@@ -6102,6 +6154,8 @@ restart:
 
 	error = 0; /* XXX */
 	hammer2_trans_done(pmp, HAMMER2_TRANS_ISFLUSH);
+	hammer2_savelog_commit(pmp, failed, written);	/* Linux */
+	up_write(&pmp->save_gate);
 
 	return (error);
 }

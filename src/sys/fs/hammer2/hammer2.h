@@ -524,6 +524,8 @@ struct hammer2_depend {
  * VTOI() comes back through inode->i_private.  See the header comment
  * for why it is a pointer and not an embedded struct inode.
  */
+#define HAMMER2_SAVE_RANGES	8	/* Linux: writes(2) one record takes */
+
 struct hammer2_inode {
 	struct hammer2_inode	*next;		/* inode tree */
 	TAILQ_ENTRY(hammer2_inode) qentry;	/* SYNCQ/SIDEQ */
@@ -581,6 +583,16 @@ struct hammer2_inode {
 	struct mutex		cache_lock;	/* Linux: one hammer2_inode_revalidate() */
 	unsigned int		cache_gen;	/* Linux: the PFS's when last read */
 	hammer2_tid_t		cache_tid;	/* Linux: the inode's its pages are of */
+	/* Linux: hammer2_savelog.c; the ranges are under i_rwsem and its lock */
+	atomic_t		save_gen;	/* moves with every change */
+	int			save_more;	/* save_gen of the last no record has */
+	int			save_clean;	/* and of the last commit's */
+	int			save_n;		/* written and not saved: */
+	struct hammer2_save_range {
+		loff_t		pos;
+		size_t		len;
+	}			save_range[HAMMER2_SAVE_RANGES];
+	uint64_t		save_seq;	/* the buffer its last record is in */
 };
 
 /*
@@ -666,6 +678,8 @@ struct hammer2_inode {
 #define HAMMER2_INODE_SYNCQ_PASS2	0x8000	/* force retry delay */
 #define HAMMER2_INODE_STALE		0x10000	/* Linux: see hammer2_inode_revalidate() */
 #define HAMMER2_INODE_SOLO		0x20000	/* Linux: SIDEQ, but on a CPU's list yet */
+#define HAMMER2_INODE_LOGGED		0x40000	/* Linux: has a record, see hammer2_savelog.c */
+#define HAMMER2_INODE_LOST		0x80000	/* Linux: a page of it could not be written */
 
 /* Linux: the lone inodes a CPU has put on the sideq since it last moved them. */
 struct hammer2_soloq {
@@ -1299,6 +1313,8 @@ struct hammer2_dev {
 	hammer2_lk_t		bulklk;		/* bulkfree operation lock */
 	u_int			flush_failed;	/* XXX Linux: lever 2's latch */
 	u_int			volflush_errors; /* XXX Linux: volume steps that failed */
+	u_int			volhdrs_written; /* Linux */
+	struct hammer2_savelog	*savelog;	/* Linux: hammer2_savelog.c */
 #if defined(HAMMER2_LOCKDEBUG)
 	u_int			dbg_latch_hook;	/* Linux: sync_veto_hook 5 */
 #endif
@@ -1617,6 +1633,11 @@ struct hammer2_pfs {
 	long			sideq_count;	/* total inodes on depq */
 	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
 	int			sync_short;	/* Linux: that sync, or an unmount's, commits nothing */
+	struct hammer2_savelog	*savelog;	/* Linux: the device's, hammer2_savelog.c */
+	struct rw_semaphore	save_gate;	/* Linux: a commit of this PFS, or savers */
+	uint64_t		save_base;	/* Linux: what a record lies on, 0 not known */
+	uint64_t		save_last;	/* Linux: the last one known */
+	atomic_t		save_files;	/* Linux: HAMMER2_INODE_LOGGED inodes */
 	unsigned long		index_busy;	/* Linux: bit 0, hammer2_index_flush() */
 	long			sync_queued;	/* Linux: inodes of the sync that runs */
 	struct percpu_counter	inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
@@ -2157,6 +2178,7 @@ int hammer2_dirent_create(hammer2_inode_t *, const char *, size_t,
 hammer2_key_t hammer2_inode_data_count(const hammer2_inode_t *);
 hammer2_key_t hammer2_inode_inode_count(const hammer2_inode_t *);
 int hammer2_inode_unlink_finisher(hammer2_inode_t *, struct inode **);
+void hammer2_inode_touch(hammer2_inode_t *);	/* Linux */
 void hammer2_inode_modify(hammer2_inode_t *);
 int hammer2_inode_chain_sync(hammer2_inode_t *);
 int hammer2_inode_chain_sync_flush(hammer2_inode_t *, int, hammer2_chain_t **);	/* Linux */
@@ -2496,6 +2518,22 @@ void hammer2_xop_ipcluster(hammer2_xop_t *, void *, int);
 void hammer2_xop_readdir(hammer2_xop_t *, void *, int);
 int hammer2_read_folio(struct file *, struct folio *);	/* Linux */
 void hammer2_page_sums(hammer2_chain_t *, const char *);	/* Linux */
+
+/* hammer2_savelog.c (Linux) */
+void hammer2_save_changed(hammer2_inode_t *, bool);
+void hammer2_save_wrote(hammer2_inode_t *, loff_t, size_t);
+void hammer2_save_committed(hammer2_inode_t *, int);
+void hammer2_save_paid(hammer2_inode_t *);
+bool hammer2_savelog_fsync(struct inode *);
+void hammer2_savelog_commit(hammer2_pfs_t *, u_int, u_int);
+int hammer2_savelog_open(hammer2_dev_t *);
+int hammer2_savelog_mount(struct super_block *, int);
+void hammer2_savelog_free(hammer2_dev_t *);
+void hammer2_savelog_forget(hammer2_dev_t *, hammer2_pfs_t *);
+bool hammer2_save_room(hammer2_inode_t *);
+void hammer2_page_lost(struct address_space *, int);
+int hammer2_save_apply(struct inode *, loff_t, const char *, size_t, uint64_t);
+struct dentry *hammer2_get_inode(struct super_block *, hammer2_tid_t, uint32_t);
 void hammer2_read_random(struct file *, loff_t, size_t);	/* Linux */
 bool hammer2_fault_window(struct vm_fault *);	/* Linux */
 void hammer2_zlib_exit(void);				/* Linux */

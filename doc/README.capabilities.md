@@ -153,6 +153,37 @@ taken on one member of a cluster is not seen on another.
 | idmapped mounts | `EINVAL`, so a container engine that asks for one falls back or fails |
 | quota calls | `ENOSYS` |
 
+## The save log
+
+A commit writes a file's data, its inode, the index above it, the free map and a
+volume header, in at least two turns of the disk. On a volume mounted with
+`savelog`, an `fsync` or `fdatasync` of a file that was saved before writes one
+record in place of all that: the bytes written since the last save, the size and
+the times. Saves that come at once share a write. The blocks follow with the next
+commit, at the latest when the log is full or the syncer comes by.
+
+After a power cut the next writable mount puts the recorded bytes into their
+files, commits, and says so in the kernel log. A read-only mount shows the last
+commit and says that saves are waiting. Where a record cannot be put back, the
+mount is read-only, no file is changed and the records stay.
+
+These saves are a commit as before: the first of a new file, one after a
+truncation, a hole, a rename or a change of owner or mode, one of a file of 512
+bytes or less, one of a file that is mapped shared for writing, one of more than
+eight separate pieces or about 64 KiB, and every save on a volume that is nearly
+full.
+
+- The log is in space the format sets aside and nothing else uses, 1.4 MiB at each
+  2 GiB of the first 8. It takes no room.
+- It needs a volume of one device that is no member of a cluster. Elsewhere the
+  kernel log says `save log: not for this volume` and every save commits.
+- All copies of the volume header carry version 4 while the log is on, so that a driver
+  which would not see the records refuses the volume. That is DragonFly, the BSD
+  ports and this driver before 1.0.194. To move the disk to one of them, mount it
+  once with `nosavelog` and unmount it.
+- Without either option a volume stays as it is.
+- One PFS of a volume uses the log at a time; the saves of another commit.
+
 ## Mounting
 
 The source is `<device>@LABEL`, or `<device>:<device>@LABEL` for a
@@ -164,8 +195,12 @@ then fails.
 |---|---|
 | `emerg` | writes over a block where it lies if no snapshot holds it, and over any block, a snapshot's too, once no new one can be allocated. File data with a check code is the exception, since another file may hold its block: it goes to a new block, and its write is refused when there is none. A cut or a crash meanwhile can corrupt the volume. It holds for the device and so for every PFS on it, and only the device's first mount sets it: a later mount succeeds without it and says so in the log. `hammer2 emergency-mode-enable` sets the same on a mounted PFS's device; on that PFS it also refuses creates, links and renames with `EROFS`, and lets attribute changes and truncation through on a full volume, which the option does not |
 | `pagesums` | keeps a sum for each 4 KiB of every uncompressed 64 KiB block written, in bytes of the block's reference that nothing else uses. A cold read of a single page then reads and checks that page alone; in random reads of 4 KiB from a memory disk one reader took 35.5 us a read against 45.6, and wrote a big file anew in 179 us a MiB against 156. The blocks keep their ordinary check code, so the volume needs no option to be read, here or elsewhere, and blocks written without the option are read as before. The sum has 28 bits: a damaged page read alone is refused but for one chance in 268 million |
+| `savelog`, `nosavelog` | put the save log on the volume, and take it off. Under "The save log" below |
 | `cluster_fd=`, `cluster_tls=psk`, `cluster_tls_role=`, `cluster_tls_keyring=`, `cluster_tls_key=`, `cluster_tls_clid=` | hand a connected socket, and its key, to the cluster link (`doc/PACKAGING_NOTES.md`, "Userland"). They count on the device's first mount alone, and a bad descriptor or a link that fails is a line in the log and not a failed mount; `HAMMER2IOC_RECLUSTER` gives a link to a mounted device |
 | `ro`, `noatime`, `nodev` and the kernel's other general options | as on any filesystem |
+
+The module's options count on the first mount of a volume, and hold until its
+last unmount.
 
 An option the module does not know fails the mount. A remount applies `ro`,
 `rw` and the kernel's general options; the module's own are accepted at a

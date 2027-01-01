@@ -985,8 +985,11 @@ hammer2_init_volumes(const hammer2_devvp_list_t *devvpl,
 				goto done;
 			}
 		}
-		if (v < HAMMER2_VOL_VERSION_MIN ||
-		    v > HAMMER2_VOL_VERSION_WIP) {
+		if ((v < HAMMER2_VOL_VERSION_MIN ||
+		    v > HAMMER2_VOL_VERSION_WIP) &&
+		    (v != HAMMER2_VOL_VERSION_OPTIONS || nvolumes != 1 ||
+		    (voldata->reserved00A0[0] & ~(uint64_t)
+		    HAMMER2_VOL_OPT_KNOWN))) {	/* XXX Linux */
 			hprintf("bad volume version %d\n", v);
 			error = EINVAL;
 			goto done;

@@ -2321,7 +2321,7 @@ hammer2_chain_modify_ip(hammer2_inode_t *ip, hammer2_chain_t *chain,
 {
 	int error;
 
-	hammer2_inode_modify(ip);
+	hammer2_inode_touch(ip);	/* XXX Linux: a block of pages that had their write(2) */
 	error = hammer2_chain_modify(chain, mtid, 0, flags);
 
 	return (error);

@@ -1891,6 +1891,15 @@ hammer2_write_wait(hammer2_inode_t *ip, size_t bytes)
  * every read fails EINVAL whatever the address space can do, which is the
  * state this table recorded until the read path landed.
  */
+/* Linux: room for a save that commits later: what makes a write wait is not near. */
+bool
+hammer2_save_room(hammer2_inode_t *ip)
+{
+	loff_t dirty;
+
+	return (hammer2_enospace_judge(ip, ip->vp, 0, &dirty) == 0);
+}
+
 /*
  * A buffered write, which is upstream's hammer2_write() and
  * hammer2_write_file() with the copy loop handed to the page cache.
@@ -1973,6 +1982,8 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 		ret = hammer2_zero_tail(inode, i_size_read(inode)) ?: ret;
 	if (ret > 0)
 		ret = __generic_file_write_iter(iocb, from);
+	if (ret > 0)
+		hammer2_save_wrote(ip, iocb->ki_pos - ret, ret);	/* Linux */
 	inode_unlock(inode);
 	if (ret > 0 && promoted)
 		ret = hammer2_fsync_file(iocb->ki_filp, iocb->ki_pos - ret,
@@ -2700,7 +2711,7 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	struct super_block *sb = inode->i_sb;	/* Linux */
 	hammer2_inode_t *ip = VTOI(inode);
 	errseq_t since;				/* Linux */
-	int error1 = 0, error2, how;
+	int error1 = 0, error2, how, gen = 0;
 
 	if (ticketp)
 		*ticketp = 0;			/* Linux */
@@ -2709,6 +2720,21 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	if (ip->pmp->rdonly)
 		return (0);
 	sb_start_intwrite(sb);	/* Linux */
+	if (ip->pmp->savelog) {
+		/* an error that waits for this descriptor is told below */
+		if (filemap_check_wb_err(inode->i_mapping,
+		    READ_ONCE(file->f_wb_err)) == 0 &&
+		    errseq_check(&ip->pmp->fsync_err, (errseq_t)(unsigned long)
+		    READ_ONCE(file->private_data)) == 0 &&
+		    hammer2_savelog_fsync(inode)) {
+			sb_end_intwrite(sb);
+			return (0);
+		}
+		/* the whole file, or its next save is a commit again */
+		start = 0;
+		end = LLONG_MAX;
+		gen = atomic_read(&ip->save_gen);
+	}
 	hammer2_trans_init(ip->pmp, 0);
 
 	/* Linux: the blocks are named; the commit waits for the device */
@@ -2775,6 +2801,8 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	spin_unlock(&file->f_lock);
 	if (error1 == 0)
 		error1 = error2;
+	if (error1 == 0)	/* Linux */
+		hammer2_save_committed(ip, gen);
 	sb_end_intwrite(sb);	/* Linux */
 	return (error1);
 }
@@ -2843,6 +2871,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 	hammer2_inode_t *ip = VTOI(inode);
 	struct folio *folio = page_folio(vmf->page);
 	loff_t bytes, dirty;
+	vm_fault_t fault;
 	int r;
 
 	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
@@ -2884,7 +2913,9 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 		filemap_invalidate_unlock_shared(inode->i_mapping);
 		sb_end_pagefault(inode->i_sb);
 	}
-	return (filemap_page_mkwrite(vmf));
+	fault = filemap_page_mkwrite(vmf);
+	hammer2_save_changed(ip, true);
+	return (fault);
 }
 
 /* Linux: a mapping with no data: its file's number or its PFS's term is lost. */
@@ -4389,7 +4420,7 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 		}
 		if (end > i_size_read(inode)) {
 			hammer2_mtx_ex(&ip->lock);
-			hammer2_inode_modify(ip);
+			hammer2_inode_touch(ip);	/* Linux */
 			ip->osize = ip->meta.size;
 			ip->meta.size = end;
 			hammer2_mtx_unlock(&ip->lock);
@@ -4899,7 +4930,7 @@ hammer2_writepages(struct address_space *mapping,
 				hprintf("inode %016llx error %08x at lbase %016llx\n",
 				    (unsigned long long)ip->meta.inum, error,
 				    (long long)lbase);
-				mapping_set_error(mapping, hammer2_vfs_errno(
+				hammer2_page_lost(mapping, hammer2_vfs_errno(
 				    hammer2_error_to_errno(error)));
 				folio_end_writeback(folio);
 				for (i = 0; i < folio_batch_count(&siblings); i++)
@@ -4951,9 +4982,50 @@ hammer2_writepages(struct address_space *mapping,
 	if (wrote) {
 		hammer2_grown_settle(mapping->host);
 		hammer2_mtx_ex(&ip->lock);
-		hammer2_inode_modify(ip);
+		hammer2_inode_touch(ip);
 		hammer2_mtx_unlock(&ip->lock);
 	}
+	return (error);
+}
+
+/* Linux: put a record's bytes in the file as the write(2) did; negative errno. */
+int
+hammer2_save_apply(struct inode *inode, loff_t pos, const char *data, size_t len,
+    uint64_t mtime)
+{
+	struct address_space *mapping = inode->i_mapping;
+	hammer2_inode_t *ip = VTOI(inode);
+	struct timespec64 ts;
+	struct folio *folio;
+	void *fsdata = NULL;
+	size_t n;
+	int error = 0;
+
+	hammer2_trans_init(ip->pmp, 0);
+	inode_lock(inode);
+	if (pos + len > i_size_read(inode))
+		error = hammer2_resize_prepare(inode, pos + len);
+	if (error == 0 && pos > i_size_read(inode))
+		error = hammer2_zero_tail(inode, i_size_read(inode));
+	for (; error == 0 && len; pos += n, data += n, len -= n) {
+		n = min_t(size_t, len, PAGE_SIZE - offset_in_page(pos));
+		error = hammer2_write_begin(NULL, mapping, pos, n, &folio,
+		    &fsdata);
+		if (error)
+			break;
+		memcpy_to_folio(folio, offset_in_folio(folio, pos), data, n);
+		if (hammer2_write_end(NULL, mapping, pos, n, n, folio,
+		    fsdata) != n)
+			error = -EIO;
+	}
+	hammer2_mtx_ex(&ip->lock);
+	hammer2_inode_touch(ip);
+	ip->meta.mtime = ip->meta.ctime = mtime;
+	hammer2_time_to_timespec(mtime, &ts);
+	inode_set_mtime_to_ts(inode, inode_set_ctime_to_ts(inode, ts));
+	hammer2_mtx_unlock(&ip->lock);
+	inode_unlock(inode);
+	hammer2_trans_done(ip->pmp, HAMMER2_TRANS_SIDEQ);
 	return (error);
 }
 
@@ -5359,7 +5431,7 @@ hammer2_vfs_update_time(struct inode *inode, enum fs_update_time type,
 	hammer2_trans_init(ip->pmp, 0);
 	hammer2_mtx_ex(&ip->lock);
 	hammer2_update_time(&now);
-	hammer2_inode_modify(ip);
+	hammer2_inode_touch(ip);	/* who else stamps marks the change */
 	hammer2_time_to_timespec(now, &ts);
 	if (type == FS_UPD_ATIME) {
 		ip->meta.atime = now;

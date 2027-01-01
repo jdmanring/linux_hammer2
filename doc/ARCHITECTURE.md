@@ -20,6 +20,7 @@ freemap.
 |   - hammer2_vnops.c    (inode, file and address-space operations)     |
 |   - hammer2_strategy.c (read_folio, readahead, strategy XOPs)         |
 |   - hammer2_export.c   (export_operations, file handles)              |
+|   - hammer2_savelog.c  (fsync by one write, and its replay)           |
 +-----------------------------------------------------------------------+
                                    |
                                    v

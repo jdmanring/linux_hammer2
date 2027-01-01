@@ -38,6 +38,7 @@ hammer2-y += hammer2_flush.o
 hammer2-y += hammer2_cluster.o
 hammer2-y += hammer2_subr.o
 hammer2-y += hammer2_ondisk.o
+hammer2-y += hammer2_savelog.o
 hammer2-y += hammer2_inode.o
 hammer2-y += hammer2_vfsops.o
 hammer2-y += hammer2_strategy.o

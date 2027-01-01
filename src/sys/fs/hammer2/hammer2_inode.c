@@ -2629,6 +2629,14 @@ hammer2_inode_unlink_finisher(hammer2_inode_t *ip, struct inode **vprecyclep)
 void
 hammer2_inode_modify(hammer2_inode_t *ip)
 {
+	hammer2_save_changed(ip, true);		/* XXX Linux */
+	hammer2_inode_touch(ip);
+}
+
+/* XXX Linux: the same for a change that the save log's record carries. */
+void
+hammer2_inode_touch(hammer2_inode_t *ip)
+{
 	atomic_set_int(&ip->flags, HAMMER2_INODE_MODIFIED);
 	/* DragonFly uses DragonFly's vsyncscan specific vsetisdirty() here. */
 

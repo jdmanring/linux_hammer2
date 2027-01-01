@@ -1066,6 +1066,11 @@ snapshot ioctl between its sync and its flush transaction.
   `hammer2_sync_files()`, which writes the files of a big group ahead of its
   commit, and `hammer2_sync_leave()`, which leaves a small group with a far
   grown file to the syncer's own round;
+- `-o savelog` puts a log for small saves into the four zones' spare blocks
+  (`hammer2_savelog.c`): `hammer2_vfs_sync_pmp()` holds `save_gate` against
+  savers, writes every dirty page of a file that has a record, and commits
+  nothing while one is left out; the header's version is then
+  `HAMMER2_VOL_VERSION_OPTIONS`, which others refuse;
 - `-o emerg` sets emergency mode on the device, where upstream's and the BSD
   ports' `HMNT2_DEVFLAGS` leaves its flag out and the option does nothing
   (`hammer2_mount.h`, marked `XXX`)

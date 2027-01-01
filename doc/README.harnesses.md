@@ -1198,6 +1198,37 @@ fault, so the script refuses them (exit 2) and runs on a release kernel. Its
 control is the module whose `hammer2_bmap_alloc()` calls `hammer2_io_newnz()`:
 it left 9,359 markers where the cleared block leaves none.
 
+## `save-log.sh`
+
+Six tasks of `test/save-log.c` change a file each and save every step on a volume
+mounted with `-o savelog`. Most steps are one to three writes of any place and
+length; the others cut the file, grow it, punch or zero a part, change its mode or
+store through a mapping. A seventh task makes, renames and removes files, so that
+commits come in between.
+
+- While they run the host notes which step each task has been answered for, then
+  copies the image in one instant. Each copy is mounted read-only, which must write
+  nothing, then writable: each file must be as its acknowledged step left it, or as
+  a later one did. So must it be at the mount after that, which takes the log off.
+- In every other round a write of the log is left out now and then, or a commit
+  fails ahead of its header (`fail_cache_flush`, a debug module). In the last round
+  the volume has 1 GiB and another task fills it.
+- More than half of the saves must have gone to the log, and some copies must have
+  had records to put back.
+- `script/save-log-edit.py` writes the first buffer of a log out again with one
+  field changed and its check code made good. One that is not the volume's must be
+  left alone. One that cannot be right must make the mount a read-only one with no
+  file changed. Random ones must do the kernel no harm.
+- All four copies of the volume header must have the new version when the mount with
+  `savelog` returns, and the old one again after the mount with `nosavelog`.
+- A module without the log (`H2_KO_OLD`) must refuse the volume, and mount it after
+  a mount with `nosavelog`.
+
+Its controls are modules with one rule taken out: a saved file that the next commit
+does not count, its pages left out of that commit, a base that is always the same,
+a save answered ahead of its write, a failed write taken for done, and a change no
+record holds that is not noted.
+
 ## `page-sums.sh`
 
 Writes an 8 MiB file on a volume mounted with `-o pagesums` and reads it cold.

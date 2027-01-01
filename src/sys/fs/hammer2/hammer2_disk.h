@@ -1294,6 +1294,17 @@ typedef struct hammer2_volume_data hammer2_volume_data_t;
 #define HAMMER2_VOL_VERSION_DEFAULT	HAMMER2_VOL_VERSION_MULTI_VOLUMES
 #define HAMMER2_VOL_VERSION_WIP		(HAMMER2_VOL_VERSION_MULTI_VOLUMES + 1)
 
+/*
+ * XXX Linux: a volume with an addition that others would misread.  They refuse
+ * this version.  reserved00A0[0] has a bit for each addition, and in bits 8 to
+ * 15 the version the volume goes back to without them.
+ */
+#define HAMMER2_VOL_VERSION_OPTIONS	4
+#define HAMMER2_VOL_OPT_SAVELOG		0x01	/* hammer2_savelog.c */
+#define HAMMER2_VOL_OPT_ALL		0x02	/* and so say the other copies */
+#define HAMMER2_VOL_OPT_KNOWN		(HAMMER2_VOL_OPT_SAVELOG | \
+					 HAMMER2_VOL_OPT_ALL | 0xff00)
+
 #define HAMMER2_NUM_VOLHDRS		4
 
 union hammer2_media_data {

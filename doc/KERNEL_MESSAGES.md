@@ -104,6 +104,21 @@ The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 | `growfs failure, would shrink` | a volume cannot be made smaller | make a new one and copy the files |
 | `growfs currently unsupported with multiple volumes` | only a volume on one device can grow | |
 
+## The save log
+
+[What it is](README.capabilities.md#the-save-log).
+
+| line | meaning | what to do |
+|---|---|---|
+| `save log: ... save(s) of an earlier mount are in their files` | the last mount ended in a power cut or a crash, and what it had saved was put back | nothing |
+| `save log: saves are waiting for a writable mount` | the same, on a read-only mount: the files are as the last commit left them | mount it writable once |
+| `save log: write failed ..., saves commit` | the disk refused a write of the log; the saves in it were made by a commit | look for the disk's own errors |
+| `save log: not for this volume` | the volume has more than one device, is a member of a cluster, or its sectors are larger than 4 KiB | mount without `savelog` |
+| `save log: stays on, ... has saves waiting in it` | `nosavelog` came while records of the PFS named are still to be put back | mount that PFS, unmount, and ask again |
+| `save log: record ... is not one this driver wrote`, `save log: inode ... of a record: error ...`, `save log: not replayed, error ...` | the records could not be put back. The mount is read-only at the last commit and the records stay | copy what you need; then mount with a driver that can read them, or report it |
+| `save log: not replayed into files half done, unmount and mount again` | a remount to writable after the line above | unmount, then mount |
+| `save log: inode ... lost a page, error ...` | a page of a saved file could not be written. The record still has its bytes, so nothing more is committed | unmount and mount again; the bytes come from the record |
+
 ## A cluster
 
 `clindex` is the number of a member's place in the cluster, counted from 0.

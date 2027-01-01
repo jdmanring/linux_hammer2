@@ -1404,7 +1404,7 @@ hammer2_direct_end_io(struct bio *bio)
 		/* the volume flush reads the device's, fsync(2) the file's */
 		mapping_set_error(wr->dio->bdev_file->f_mapping, -EIO);
 		if (wr->copy == NULL)
-			mapping_set_error(folio->mapping, -EIO);
+			hammer2_page_lost(folio->mapping, -EIO);
 	}
 	if (wr->copy == NULL)
 		hammer2_folio_write_done(folio, fi.offset);
@@ -4440,7 +4440,7 @@ done:
 		 * fsync(2) on a volume that ran out of space during
 		 * writeback reports it as ext4 and iomap do.
 		 */
-		mapping_set_error(folio->mapping,
+		hammer2_page_lost(folio->mapping,
 		    hammer2_vfs_errno(hammer2_error_to_errno(error)));
 		hammer2_write_end(folio, xop->lbase, d.wr);
 	}

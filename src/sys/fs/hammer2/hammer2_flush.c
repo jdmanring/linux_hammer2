@@ -1802,6 +1802,8 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 		hmp->volhdrno = io.j;
 		if (vol_error)
 			fsync_error = vol_error;
+		else
+			hmp->volhdrs_written++;		/* Linux */
 	}
 volhdr_done:	/* XXX Linux */
 	if (io.folio)

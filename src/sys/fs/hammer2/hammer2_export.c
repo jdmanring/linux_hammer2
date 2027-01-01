@@ -152,7 +152,7 @@ hammer2_fh_error(int error)
  * function with a locked inode holding exactly one owned reference and a
  * single unlock is the whole release.
  */
-static struct dentry *
+struct dentry *
 hammer2_get_inode(struct super_block *sb, hammer2_tid_t inum, uint32_t gen)
 {
 	hammer2_pfs_t *pmp = MPTOPMP(sb);

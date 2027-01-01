@@ -56,8 +56,11 @@ struct hammer2_mount_info {
 #define HMNT2_EMERGED		0x00000008	/* Linux: was in it since the mount */
 
 #define HMNT2_PAGESUMS		0x00000010	/* Linux: hammer2_page_sums() */
+#define HMNT2_SAVELOG		0x00000020	/* Linux: hammer2_savelog.c */
+#define HMNT2_NOSAVELOG		0x00000040	/* Linux */
 
 /* XXX Linux: HMNT2_LOCAL alone in upstream, whose emerg option does nothing. */
-#define HMNT2_DEVFLAGS		(HMNT2_LOCAL | HMNT2_EMERG | HMNT2_PAGESUMS)
+#define HMNT2_DEVFLAGS		(HMNT2_LOCAL | HMNT2_EMERG | HMNT2_PAGESUMS | \
+				 HMNT2_SAVELOG | HMNT2_NOSAVELOG)
 
 #endif /* !_FS_HAMMER2_MOUNT_H_ */
