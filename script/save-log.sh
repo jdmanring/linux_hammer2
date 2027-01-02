@@ -152,8 +152,12 @@ guest 'dd if=$D of=/dev/shm/head bs=1M count=8 2> /dev/null; for f in /tmp/edit/
 	dd if=/dev/shm/head of=$D bs=1M conv=notrunc oflag=direct 2> /dev/null; dd if=$f of=$D bs=64k seek=41 conv=notrunc oflag=direct 2> /dev/null
 	want=${f##*-} got=none; if on ""; then s=$(cat $R/e1 $R/e2 $R/e3 | sha1sum); touch $R/w 2> /dev/null && w=rw || w=ro
 	[ "$s" = "$(cat /tmp/old)" ] && got=old; [ "$s" = "$(cat /tmp/new)" ] && got=new; [ $got$w = oldro ] && got=ro; umount $R; fi
+	# a refused log is still there: its bytes put right, the next mount has the saves
+	[ $got != ro ] || { dd if=/dev/shm/head of=$D bs=64k skip=41 seek=41 count=$((($(stat -c %s $f) + 65535) / 65536)) conv=notrunc oflag=direct 2> /dev/null
+		on "" && [ "$(cat $R/e1 $R/e2 $R/e3 | sha1sum)" = "$(cat /tmp/new)" ] && echo "edited kept" || echo "edited LOST: ${f##*/}"; umount $R; }
 	[ $want = any ] || [ $got = $want ] && echo "edited right" || echo "edited WRONG: ${f##*/}: $got"; done' 900 > "$W/edited" 2>&1
-n=$(ls "$W/edit" | wc -l); [ "$(grep -cx 'edited right' "$W/edited")" = "$n" ]; check "$n edited logs: put back, left alone or refused" $? "$(grep -v right "$W/edited" | tr '\n' ' ')"
+n=$(ls "$W/edit" | wc -l); k=$(grep -cx 'edited kept' "$W/edited"); [ "$(grep -cx 'edited right' "$W/edited")" = "$n" ]; check "$n edited logs: put back, left alone or refused" $? "$(grep -v 'right\|kept' "$W/edited" | tr '\n' ' ')"
+[ "$k" -gt 0 ] && ! grep -q LOST "$W/edited"; check "a refused log keeps its saves for the next mount ($k logs)" $? "$(grep LOST "$W/edited" | tr '\n' ' ')"
 nodisk; rm -f "$IMG.cut"
 
 image 8G; v0=$(version "$IMG"); disk "$IMG"

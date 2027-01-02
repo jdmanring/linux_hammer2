@@ -41145,6 +41145,11 @@ there (`v194h.txt`), and 25 % faster than 1.0.193 in memory (`v194f.txt`). Its f
 `d10883fa`, which gives a file the disk's own window where that is past 4 MiB, was brought forward from the next version. It takes 12 to 14 % off a cold stream by `read` and by a mapping on a disk set to
 8 MiB. It also made random reads through a mapping 7.7 % slower, which `e705c53f` takes back in its second form (`v194i.txt`, `v194j.txt`: +0.1 %).
 
+*Two faults of these late changes, found before the version went out.* The call at the kernel's mark makes larger folios each time, and the device mapping writes a changed folio back whole: after a stream,
+100 writes of 4,000 bytes sent 130 MiB where the repaired build sends 6. No timing row showed it, a control of another check did (`far2-ctl`). `6cd5809f` keeps one block to a folio, and `big-folio.sh` counts the blocks
+found in larger ones. And a save log that could be put back only in part was ended by the unmount's last commit, with the saves of the other files in it. A step written for the next version found that;
+`35e4dd52` repairs it, and two controls (the build before it, and one with the guard let go) fail that step of `save-log.sh` and no other.
+
 **Reviews.** Two readers' reports on the last three fixes were thrown out: one had missed a statement that the fix is about, and the other was withdrawn by its author. The third signed off `bfb9e50b` and
 `52c77f76` and confirmed `9dffcf8c`. It left open whether a commit's own loop over the device's blocks can wait for a request that it has not sent. By this port's own reading it cannot: every holder of such a block's lock
 waits for that block's own write at most (`p8-notes/batch194/dispositions.md`, `review-last3.md`).
