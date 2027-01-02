@@ -41103,7 +41103,7 @@ only when its last PFS is unmounted. It does not, since by reading (`hammer2_flu
 - `refused-writes.sh` hid the error of its own damage and, on a disk of 64 KiB sectors, left the disk suspended when the kernel refused its table. Two guests stood still for half an hour. `dmsetup resume` let them go on at once (`p8-notes/hang-sect64/`), so the wait was the test's. The mended script is on the next branch.
 - The job runner counted a control as failed in the expected way though a fault of another kind had ended it. A report of the kernel makes every job unexpected now, unless its line announces one.
 
-**What was run.** The last three fixes came one after another, so a set is named with the newest source it ran: 1 is `69ba3d7e`, 2 `bfb9e50b`, 3 `9dffcf8c`, 4 `52c77f76`. The three read-ahead changes came after it and have a set of their own, 5.
+**What was run.** The last three fixes came one after another, so a set is named with the newest source it ran: 1 is `69ba3d7e`, 2 `bfb9e50b`, 3 `9dffcf8c`, 4 `52c77f76`. The read-ahead changes and the save log's last repair came after it: 5 is `6cd5809f` and 6 `35e4dd52`, which is the published source.
 
 | set | source | result |
 |---|---|---|
@@ -41114,6 +41114,9 @@ only when its last PFS is unmounted. It does not, since by reading (`hammer2_flu
 | `save-log`, `small-blocks`, `page-sums`, `big-folio`, `compress`, `growfs`, `ahead` on 4 KiB sectors | 3 | 0 failed |
 | `small-blocks`, `compress` on 64 KiB sectors | 3 | 0 failed |
 | `rename-cut`, KASAN: 12 power cuts | 3 | 1,001 acknowledged renames, 0 lost |
+| `big-folio` on debug and KASAN, `compress`, `page-sums` and `ahead` on debug, `bad-copy` and `refused-writes` on KASAN | 5 | 0 failed |
+| `save-log` on debug and KASAN | 6 | 0 failed |
+| eleven jobs of the job runner again: the fixtures on both kernels, a full volume, storm, the slaves with and without a crash, two hosts, a replica, xfstests | 6 | all as expected, 0 failed (`p8-notes/batch194/rh`) |
 
 Before this version no test had been run on a disk whose sectors are larger than 512 bytes.
 
@@ -41139,11 +41142,12 @@ What was not as expected, and why:
 *One row was slower, and was not published so.* A cold read of a compressed file took 9.7 % longer in 8 of 9 rounds. Two sets of six and four builds between the versions name `4b640993` alone
 (`v194c.txt`, `v194d.txt`, 15 rounds each), which lays a file's blocks one behind the other. The first reading of that was wrong: fewer and larger requests, each copied by one processor. On a disk
 that takes 100 us to a request, where two equal arms lie within 0.3 %, the loss stayed at 8.2 % (`v194e100.txt`). Such a read goes through the device's page cache, whose read-ahead this port asked for
-on a miss alone, so it stopped at the end of each window. Blocks of four parts of a file mixed together had hidden that. `3ced3527` asks at the kernel's mark as well: 7.2 % faster than before `4b640993`
-there (`v194h.txt`), and 25 % faster than 1.0.193 in memory (`v194f.txt`). Its first form did so for index blocks and inodes too and was narrowed: 35 to 44 % more requests in a cold listing, and no time (`v194g.txt`).
+on a miss alone, so it stopped at the end of each window. Blocks of four parts of a file mixed together had hidden that. `3ced3527` asks at the kernel's mark as well. As published the row is level with the
+build before `4b640993` there (+0.7 %, the equal arms 2.3 % apart, `v194k.txt`) and 25 % faster than 1.0.193 in memory (9 of 9, `v194l.txt`). The first form was 7.2 % faster there (`v194h.txt`): that came from the larger folios named
+below, which had to go. Its first form did so for index blocks and inodes too and was narrowed: 35 to 44 % more requests in a cold listing, and no time (`v194g.txt`).
 
-`d10883fa`, which gives a file the disk's own window where that is past 4 MiB, was brought forward from the next version. It takes 12 to 14 % off a cold stream by `read` and by a mapping on a disk set to
-8 MiB. It also made random reads through a mapping 7.7 % slower, which `e705c53f` takes back in its second form (`v194i.txt`, `v194j.txt`: +0.1 %).
+`d10883fa`, which gives a file the disk's own window where that is past 4 MiB, was brought forward from the next version. It takes 10 % off a cold stream by `read` and 13 % off one by a mapping on a disk set to
+8 MiB (`v194l.txt`). It also made random reads through a mapping 7.7 % slower, which `e705c53f` takes back in its second form (`v194i.txt`, `v194j.txt`: +0.1 %).
 
 *Two faults of these late changes, found before the version went out.* The call at the kernel's mark makes larger folios each time, and the device mapping writes a changed folio back whole: after a stream,
 100 writes of 4,000 bytes sent 130 MiB where the repaired build sends 6. No timing row showed it, a control of another check did (`far2-ctl`). `6cd5809f` keeps one block to a folio, and `big-folio.sh` counts the blocks
