@@ -1677,7 +1677,7 @@ struct hammer2_pfs {
 	uint64_t		save_base;	/* Linux: what a record lies on, 0 not known */
 	uint64_t		save_last;	/* Linux: the last one known */
 	atomic_t		save_files;	/* Linux: HAMMER2_INODE_LOGGED inodes */
-	int			save_lost;	/* Linux: one was HAMMER2_INODE_LOST */
+	int			save_lost;	/* Linux: the log alone has what one holds */
 	unsigned long		index_busy;	/* Linux: bit 0, hammer2_index_flush() */
 	long			sync_queued;	/* Linux: inodes of the sync that runs */
 	struct percpu_counter	inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */

@@ -802,8 +802,9 @@ hammer2_savelog_replay(struct super_block *sb, hammer2_dev_t *hmp)
 	if (run.file == NULL)
 		goto done;
 	error = hammer2_savelog_walk(sb, &run, false);
-	if (error == 0)
-		error = hammer2_savelog_walk(sb, &run, true);
+	if (error)
+		goto done;
+	error = hammer2_savelog_walk(sb, &run, true);
 	if (error == 0) {
 		atomic_dec(&pmp->save_files);
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
@@ -813,7 +814,10 @@ hammer2_savelog_replay(struct super_block *sb, hammer2_dev_t *hmp)
 		if (error)
 			atomic_inc(&pmp->save_files);
 	}
-	if (error == 0) {
+	if (error) {
+		/* files have changed, and hammer2_unmount()'s last commit would end the records */
+		WRITE_ONCE(pmp->save_lost, 1);
+	} else {
 		hprintf("save log: %u save(s) of an earlier mount are in their files\n",
 		    run.nrec);
 		hammer2_savelog_count[1] += run.nrec;

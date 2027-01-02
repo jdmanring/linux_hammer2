@@ -30,6 +30,9 @@
 #            right must make the mount a read-only one with no file changed.
 #            H2_EDITS (30) more have random bytes, and only must not harm the
 #            kernel.
+#   half     One of three saved files has a block the disk cannot read.  The
+#            mount is read-only and stays so, and with the block back the next
+#            one has all three saves.
 #   off      A volume mounted without the option keeps its version.
 #
 # Controls, each a module with one line changed: a saved file that is not
@@ -123,11 +126,26 @@ check "every acknowledged step is in all of $seen copies" "$bad" "$bad lost one"
 [ $sound = $seen ]; check "fsck_hammer2 finds each sound, with its version back" $? "$sound of $seen"
 
 image 1G; disk "$IMG"	# with one header: what a mount writes is all in the first 8 MiB
-guest 'on "-o savelog" && for i in 1 2 3; do head -c 90000 /dev/urandom > $R/e$i; done; sync; cat $R/e1 $R/e2 $R/e3 | sha1sum > /tmp/old
+guest 'on "-o savelog" && hammer2 -s $R pfs-create OTHER > /dev/null 2>&1; for i in 1 2 3; do head -c 90000 /dev/urandom > $R/e$i; done; sync; cat $R/e1 $R/e2 $R/e3 | sha1sum > /tmp/old
 	xfs_io -c fsync $R/e1; xfs_io -c fsync $R/e2; xfs_io -c fsync $R/e3	# the first save of a file is a commit
 	for i in 1 2 3; do xfs_io -c "pwrite -q -S $i $((i * 9000)) 700" -c "pwrite -q -S $i 90000 $((i * 40))" -c fsync $R/e$i; done
 	cat $R/e1 $R/e2 $R/e3 | sha1sum > /tmp/new' && cp --reflink=always "$IMG" "$IMG.cut" || void "no saves to edit"
-guest 'umount $R'; nodisk; mkdir "$W/edit"
+guest 'umount $R'; nodisk; mkdir "$W/edit"; cp --reflink=always "$IMG.cut" "$IMG.other" || void "no copy of the image"
+disk "$IMG.other"	# a block of the second file the disk cannot read: the first file's save is in its pages by then, and no commit may end what waits for the others
+guest 'modprobe dm_mod 2> /dev/null; sz=$(blockdev --getsz $D); M=/dev/mapper/h2sl; echo "0 $sz linear $D 0" | dmsetup create h2sl; mount -t hammer2 -o ro $M@ROOT $R
+	z=$(xfs_io -r -c "fiemap -v" $R/e2 | awk "\$1 == \"0:\" {split(\$3, p, \".\"); print int(p[1] / 128) * 128}"); umount $R
+	printf "0 %s linear $D 0\n%s 128 error\n%s %s linear $D %s\n" $z $z $((z + 128)) $((sz - z - 128)) $((z + 128)) | dmsetup load h2sl && dmsetup suspend h2sl && dmsetup resume h2sl; echo "table $?"
+	echo 3 > /proc/sys/vm/drop_caches; mount -t hammer2 $M@ROOT $R; echo "mount $?"; touch $R/w 2> /dev/null && echo "it writes"; mount -o remount,rw $R 2> /dev/null && echo "it is writable"
+	echo "met $(dmesg | grep -c "save log: inode .*: error -5") $(dmesg | grep -c "save log: not replayed into files half done")"; sync; umount $R; echo "off $?"
+	echo "0 $sz linear $D 0" | dmsetup load h2sl && dmsetup suspend h2sl && dmsetup resume h2sl; echo 3 > /proc/sys/vm/drop_caches; mount -t hammer2 $M@ROOT $R
+	[ "$(cat $R/e1 $R/e2 $R/e3 | sha1sum)" = "$(cat /tmp/new)" ]; echo "put back $?"; umount $R; dmsetup remove h2sl; echo "gone $?"' > "$W/half" 2>&1
+[ "$(tr '\n' ' ' < "$W/half")" = "table 0 mount 0 met 1 1 off 0 put back 0 gone 0 " ]; check "saves wait when one of them cannot be put back" $? "$(tr '\n' ' ' < "$W/half")$(guest 'dmesg | grep "save log" | tail -n 6 | cut -c 1-120')"
+nodisk; cp --reflink=always "$IMG.cut" "$IMG.other" || void "no copy of the image"
+disk "$IMG.other"	# another part of the volume, mounted without the log, leaves what waits in it for its own
+guest 'mkdir -p /tmp/other; n=$(dmesg | grep -c "stays on, .* has saves waiting"); mount -t hammer2 -o nosavelog ${D%%@*}@OTHER /tmp/other; echo "other $?"; echo "stays $(($(dmesg | grep -c "stays on, .* has saves waiting") - n))"; umount /tmp/other
+	on "" && [ "$(cat $R/e1 $R/e2 $R/e3 | sha1sum)" = "$(cat /tmp/new)" ]; echo "put back $?"; umount $R' > "$W/other" 2>&1
+grep -qx 'other 0' "$W/other" && grep -qx 'stays 1' "$W/other" && grep -qx 'put back 0' "$W/other"
+check "saves wait for their own part while another is mounted without the log" $? "$(tr '\n' ' ' < "$W/other")"; nodisk; rm -f "$IMG.other"
 python3 script/save-log-edit.py "$IMG.cut" "$W/edit" $EDITS | sed 's/^/  edited: /'; [ -n "$(ls "$W/edit")" ] || void "no save log in the copy"
 disk "$IMG.cut"; tar -C "$W/edit" -cf - . | guest 'mkdir -p /tmp/edit && tar -C /tmp/edit -xf -'
 guest 'dd if=$D of=/dev/shm/head bs=1M count=8 2> /dev/null; for f in /tmp/edit/*; do

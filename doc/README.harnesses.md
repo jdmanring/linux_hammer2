@@ -439,6 +439,8 @@ commits come in between.
 - In every other round a write of the log is left out now and then, or a commit
   fails ahead of its header (`fail_cache_flush`, a debug module). In the last round
   the volume has 1 GiB and another task fills it.
+- With a block the disk cannot read under one of three saved files, the mount
+  is read-only, and the next one, with the block back, has all three saves.
 - More than half of the saves must have gone to the log, and some copies must have
   had records to put back.
 - `script/save-log-edit.py` writes the first buffer of a log out again with one

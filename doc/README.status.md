@@ -78,7 +78,7 @@ is no longer true, please report it: that is a bug.
 | `hammer2_vnops.c` | 5692 | this port's: the inode, file and address space operations. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_ondisk.c` | 1108 | FreeBSD port; the volume-header verification half carried, the device half rewritten on `lookup_bdev()` and `bdev_file_open_by_path()`, and four functions not carried: `hammer2_lookup_device()` and the three GEOM access helpers |
 | `hammer2_export.c` | 416 | this port's; the Linux file-handle surface, which no BSD tree has in this shape: the interface is the kernel's `export_operations` where DragonFly reaches NFS through `vfsops`, and the encoding is DragonFly's (`hammer2_vfs_vptofh()`), the inode number masked with `HAMMER2_DIRHASH_USERMSK`; the reverse lookup is the FreeBSD port's `hammer2_vget()`, built on the carried `hammer2_lookup_desc` XOP, run once more under the target's order on EDEADLK, marked `/* Linux */` |
-| `hammer2_savelog.c` | 924 | this port's; the log for small saves behind `-o savelog`, which no BSD tree has: the record, the gate between savers and commits, and the replay. "The save log" in `doc/README.capabilities.md` |
+| `hammer2_savelog.c` | 928 | this port's; the log for small saves behind `-o savelog`, which no BSD tree has: the record, the gate between savers and commits, and the replay. "The save log" in `doc/README.capabilities.md` |
 | `hammer2_mount.h` | 69 | FreeBSD port, carried, with DragonFly's `cluster_fd` restored; `hammer2_chain.c` includes it |
 | `hammer2_xxhash.h` | 344 | ours: the kernel's `xxh64()` under the core's `XXH64` name and HAMMER2's seed |
 | `hammer2_io.c` | 2723 | the block cache: hash and dedup halves carried, the OS half written on the page cache. [Differences](PORT_DIFFERENCES.md). |

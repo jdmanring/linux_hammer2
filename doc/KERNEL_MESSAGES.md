@@ -118,7 +118,7 @@ or a snapshot. [How to run it](USER_GUIDE.md#checking-a-volume).
 |---|---|---|
 | `no block of radix ... for type ..., ... bytes counted free` | no free block of that size was found | the volume is full or nearly. [A full volume](USER_GUIDE.md#a-full-volume) |
 | `no room for the last changes, some of them may be gone` | an unmount found no room for something. It tries once more at its end, without a word if that works | look for the files changed last. Remove others or grow the volume, and make again what is missing |
-| `saves in the log could not be put into their files, nothing more is committed to this volume until it is mounted anew` | with `savelog`: an `fsync` had answered 0 from the log, and its file could not be written since. Nothing more is committed, so that the log keeps those bytes; other PFSs of the volume answer `EIO` | unmount all of the volume's PFSs and mount again with some room free; [the save log](#the-save-log) has the lines that follow |
+| `saves in the log could not be put into their files, nothing more is committed to this volume until it is mounted anew` | with `savelog`: an `fsync` had answered 0 from the log, and its file could not be written since, or a mount could not put it back. Nothing more is committed, so that the log keeps those bytes; other PFSs of the volume answer `EIO` | unmount all of the volume's PFSs and mount again with some room free; [the save log](#the-save-log) has the lines that follow |
 | `bulkfree forced to use live topology due to ENOSPC` | upstream's; this driver refuses the scan `ENOSPC` and never prints it | nothing |
 | `bulkfree pass statistics (...% storage processed)` | a bulkfree ended. `transition->staged` counts blocks marked in the first pass, `transition->free` those given back | run it twice to get space back |
 | `bulkfree was aborted`, `pending signal ...` | the scan was interrupted | run it again |
@@ -141,8 +141,7 @@ or a snapshot. [How to run it](USER_GUIDE.md#checking-a-volume).
 | `save log: write failed ..., saves commit` | the disk refused a write of the log; the saves in it were made by a commit | look for the disk's own errors |
 | `save log: not for this volume` | the volume has more than one device, is of format version 1, is a member of a cluster, or its sectors are larger than 4 KiB | mount without `savelog` |
 | `save log: stays on, ... has saves waiting in it` | `nosavelog` came while records of the PFS named are still to be put back | mount that PFS, unmount, and ask again |
-| `save log: record ... is not one this driver wrote`, `save log: inode ... of a record: error ...`, `save log: not replayed, error ...` | the records could not be put back. The mount is read-only at the last commit and the records stay | copy what you need; then mount with a driver that can read them, or report it |
-| `save log: not replayed into files half done, unmount and mount again` | a remount to writable after the line above | unmount, then mount |
+| `save log: record ... is not one this driver wrote`, `save log: inode ... error ...`, `save log: not replayed, error ...`, `save log: not replayed into files half done ...` | the records could not be put back. The mount is read-only at the last commit and the records stay | copy what you need. After an error 5 mount again once the disk can be read; otherwise mount with a driver that can read the records, or report it |
 | `save log: inode ... lost a page, error ...` | a page of a saved file could not be written. The record still has its bytes, so nothing more is committed | unmount and mount again; the bytes come from the record |
 
 ## Small blocks
