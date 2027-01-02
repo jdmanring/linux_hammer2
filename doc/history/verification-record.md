@@ -41096,3 +41096,36 @@ Its second form waits for as many savers as the last commit had. Without it 8 sa
 
 The first two were reviewed by a reader who had not written them (`p8-notes/batch194/review-walk.md`, `review-log.md`). The second review asked that the volume stop
 only when its last PFS is unmounted. It does not, since by reading (`hammer2_flush_core()`) a commit of any other PFS takes an unmounted one's changes along and ends the record too.
+
+**Tests that had to follow the driver.** Each was read before it was changed, and none was changed to make a fault pass.
+
+- `cluster-three.sh`, cell `stale`: a replica answers from its own copy between two passes now, so freezing the copy's thread no longer sends its reads over the link. The cell holds the thread inside a pass that has begun to copy. Its first mending held it earlier, where the replica still reads its own copy, and failed the same two checks.
+- `refused-writes.sh` hid the error of its own damage and, on a disk of 64 KiB sectors, left the disk suspended when the kernel refused its table. Two guests stood still for half an hour. `dmsetup resume` let them go on at once (`p8-notes/hang-sect64/`), so the wait was the test's. The mended script is on the next branch.
+- The job runner counted a control as failed in the expected way though a fault of another kind had ended it. A report of the kernel makes every job unexpected now, unless its line announces one.
+
+**What was run.** The last three fixes came one after another, so a set is named with the newest source it ran: 1 is `69ba3d7e`, 2 `bfb9e50b`, 3 `9dffcf8c`, 4 `52c77f76`, the last change to `src/`.
+
+| set | source | result |
+|---|---|---|
+| 108 jobs of the job runner on debug and KASAN: the fixtures, a full volume, crash cuts, xfstests, the slaves, the lease with two and three hosts, the controls | 1 | as expected but for those below |
+| the jobs repeated: a root file system, `nfsd`, a cut DragonFly, storm, the slaves, the lease, three hosts | 4 | as expected but for two, below |
+| the one-guest tests on debug and KASAN | 2 to 4 | 0 failed |
+| every fixture, on disks of 512-byte, 4 KiB and 64 KiB sectors, debug; KASAN on 512 | 4 | all mount and read as their manifests |
+| `save-log`, `small-blocks`, `page-sums`, `big-folio`, `compress`, `growfs`, `ahead` on 4 KiB sectors | 3 | 0 failed |
+| `small-blocks`, `compress` on 64 KiB sectors | 3 | 0 failed |
+| `rename-cut`, KASAN: 12 power cuts | 3 | 1,001 acknowledged renames, 0 lost |
+
+Before this version no test had been run on a disk whose sectors are larger than 512 bytes.
+
+What was not as expected, and why:
+
+| job | reading | cause |
+|---|---|---|
+| `three-quorum`, debug and KASAN | a stop of the kernel | the copy that read from nowhere, above. With `52c77f76`: 19 checks, 0 failed, on both |
+| `three-missed` with the module before `52c77f76` | a stop in `hammer2_sync_replace()` | the control of that fix. With it 19 checks, 0 failed |
+| `crash-matrix`, 20 crashes | one cell failed, in one of its two runs | `fsck_hammer2` stops by itself when the damaged header is the newest and lies in zone 0. Both ports recovered the volume, every file readable. Repeated, both torn cells agree in both runs. In the repeat one of the two cuts during a sync from Linux missed its moment, and the script took the miss for a different result; both volumes were recovered whole, and the script now compares the runs that landed |
+| `three-stale`, `nfsd`, `root-boot` | failed checks, or no run | the test, or a file the job lacked. Repeated on the last source: 0 failed |
+
+**Reviews.** Two readers' reports on the last three fixes were thrown out: one had missed a statement that the fix is about, and the other was withdrawn by its author. The third signed off `bfb9e50b` and
+`52c77f76` and confirmed `9dffcf8c`. It left open whether a commit's own loop over the device's blocks can wait for a request that it has not sent. By this port's own reading it cannot: every holder of such a block's lock
+waits for that block's own write at most (`p8-notes/batch194/dispositions.md`, `review-last3.md`).
