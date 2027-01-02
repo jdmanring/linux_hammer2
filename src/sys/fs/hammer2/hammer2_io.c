@@ -877,6 +877,18 @@ hammer2_io_readahead(hammer2_io_t *dio)
 	    hammer2_cluster_data_read : hammer2_cluster_meta_read;
 	folio = filemap_get_folio(mapping, index);
 	if (!IS_ERR(folio)) {
+		/*
+		 * The kernel's mark: a stream of data has come to where its
+		 * next window is asked for.  Left alone it stops at the end
+		 * of each.  Index blocks and inodes lie in no such order.
+		 */
+		if (dio->btype == HAMMER2_BREF_TYPE_DATA && hint > 0 &&
+		    dio->ra->ra_pages && folio_test_readahead(folio)) {
+			DEFINE_READAHEAD(ractl, NULL, dio->ra, mapping, index);
+
+			page_cache_async_ra(&ractl, folio,
+			    dio->psize >> PAGE_SHIFT);
+		}
 		if (folio_test_uptodate(folio)) {
 			folio_mark_accessed(folio);
 			return (folio);

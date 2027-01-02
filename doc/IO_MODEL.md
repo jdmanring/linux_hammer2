@@ -573,6 +573,12 @@ is 16, made one random 4 KiB read take 256 KiB from the device: 73 KiB
 after the correction against 256 before, and a median latency of 27.7 to
 28.5 us against 41.9 to 45.0. `doc/history/verification-record.md` has the table.
 
+A block of file data found in the mapping under the kernel's read-ahead mark
+asks for the next window (`page_cache_async_ra()`), as a file's own read does.
+Without that the disk stood still at the end of each window. Index blocks and
+inodes ask on a miss alone: with the mark a cold listing read 79 % more and took
+as long.
+
 The wait for that read is not ended by a signal. The kernel's own helper,
 `mapping_read_folio_gfp()`, gives a killed caller `EINTR` while the read
 goes on, and a flush runs in its caller: it took the block for one the

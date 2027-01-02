@@ -81,6 +81,7 @@ cached a block at a time. It takes a debug build.
 | `node` | the device node and the file both show new bytes after a write that was held |
 | `ring` | 32 cold reads sent to `io_uring` in one call, which must not sleep for each of them (`test/hammer2-uring.c`) |
 | `laid` | a file written behind one that ends inside a 4 MiB segment has no block ahead of the one before it on the disk |
+| `packed` | a cold stream of compressed blocks is as written, and the disk is asked for the next window before the last one ends |
 | `ahead` | a mount reads as far ahead as its disk is set to, and 4 MiB at the least |
 
 ### `compress.sh`

@@ -64,6 +64,8 @@
 #   ahead    the disk is set to read 16 MiB ahead and back to what it was: a
 #            mount must read as far as the disk, and 4 MiB at the least, and the
 #            file must be as written in both.
+#   packed   a file of compressed blocks is read cold: it must be as written, and
+#            the disk must be asked for a next window before the last one ends.
 #   zlib     eight files are written at once and read cold at once in a
 #            directory set to zlib, whose working memory is kept from block to
 #            block: every file must be as written, and they must be stored in
@@ -149,6 +151,12 @@ for k in 16384 $was; do
 	umount $m; echo $k > $q; cold; mount -t hammer2 $d@ROOT $m || { echo "mount failed"; exit 9; }
 	echo "a disk set to $k KiB is read $(cat /sys/class/bdi/hammer2-*/read_ahead_kb) KiB ahead and is $(same)"
 done
+# a file of blocks that are not read straight into it: the disk's own windows follow one another, each asked for at the kernel's mark in the last
+mkdir $m/p; /tmp/hammer2 setcomp lz4 $m/p > /dev/null || echo "setcomp failed"; for k in $(seq 1024); do head -c 20000 /dev/urandom; head -c 45536 /dev/zero; done > /dev/shm/h2pack; cp /dev/shm/h2pack $m/p/f; cold
+e=/sys/kernel/tracing/events/readahead/page_cache_async_ra; echo > /sys/kernel/tracing/trace; echo 1 > $e/enable || echo "no such event"
+cmp /dev/shm/h2pack $m/p/f && k=same || k=DIFFERS; echo 0 > $e/enable
+echo "the packed file holds $(($(stat -c %b $m/p/f) / 2048)) MiB, is $k, and the disk was asked ahead $(grep "page_cache_async_ra:" /sys/kernel/tracing/trace | grep -cv "dev=$(mountpoint -d $m) \|dev=$(mountpoint -d /) ") times"
+rm -r $m/p /dev/shm/h2pack
 huge() { awk "\$1 == \"thp_file_mapped\" {print \$2}" /proc/vmstat; }
 b=$(huge); xfs_io -r -c "mmap -r 0 64m" -c "mread 0 64m" $m/f > /dev/null; echo "a mapped read took $(($(huge) - b)) entries of 2 MiB"
 P=/sys/module/hammer2/parameters/dedup_enable; echo 0 > $P; echo "dedup $(cat $P)"
@@ -403,6 +411,7 @@ want "the bad block alone does not read" 'guest blocks as written 1023, wrong 0$
 want "a block the disk cannot read is lost alone" 'guest beside a lost block as written 1022, wrong 0$'
 want "a disk set to read 16 MiB ahead is read as far" 'guest a disk set to 16384 KiB is read 16384 KiB ahead and is same$'
 want "and another is read 4 MiB ahead" 'guest a disk set to [0-9]{1,4} KiB is read 4096 KiB ahead and is same$'
+want "a stream of compressed blocks is read ahead on the disk" 'guest the packed file holds 3[2-4] MiB, is same, and the disk was asked ahead ([3-9]|[1-9][0-9]+) times$'
 want "umount returned 0" 'guest umount 0$'
 want "rmmod returned 0" 'guest rmmod 0$'
 echo "big-folio: $nc check(s), $nf failed"
