@@ -66,7 +66,8 @@
 #            file must be as written in both.  Sixteen pages far apart, read
 #            through a mapping, must not bring 16 MiB each.
 #   packed   a file of compressed blocks is read cold: it must be as written, and
-#            the disk must be asked for a next window before the last one ends.
+#            the disk must be asked for a next window before the last one ends,
+#            in folios of one block: a change writes back the whole of its folio.
 #   zlib     eight files are written at once and read cold at once in a
 #            directory set to zlib, whose working memory is kept from block to
 #            block: every file must be as written, and they must be stored in
@@ -148,7 +149,7 @@ hist ""; dd if=$r of=$m/f bs=1M 2> /dev/null; echo "the write made $(made) large
 cold; hist ""; echo "read cold it is $(same)"; echo "the read made $(made) large folios"; hist "!"
 # the window of a mount is the disk's own where that is past 4 MiB
 q=/sys/block/${d#/dev/}/queue/read_ahead_kb; was=$(cat $q)
-for k in 16384 $was; do
+for k in 16384 1024; do
 	umount $m; echo $k > $q; cold; mount -t hammer2 $d@ROOT $m || { echo "mount failed"; exit 9; }
 	echo "a disk set to $k KiB is read $(cat /sys/class/bdi/hammer2-*/read_ahead_kb) KiB ahead and is $(same)"
 	[ $k != 16384 ] || { truncate -s 1G $m/far; set --; for o in $(seq 15 -1 0); do set -- "$@" -c "mread $((o * 64 + 32))m 4k"; done
@@ -156,8 +157,9 @@ for k in 16384 $was; do
 done
 # a file of blocks that are not read straight into it: the disk's own windows follow one another, each asked for at the kernel's mark in the last
 mkdir $m/p; /tmp/hammer2 setcomp lz4 $m/p > /dev/null || echo "setcomp failed"; for k in $(seq 1024); do head -c 20000 /dev/urandom; head -c 45536 /dev/zero; done > /dev/shm/h2pack; cp /dev/shm/h2pack $m/p/f; cold
-e=/sys/kernel/tracing/events/readahead/page_cache_async_ra; echo > /sys/kernel/tracing/trace; echo 1 > $e/enable || echo "no such event"
+l=$(cat /sys/module/hammer2/parameters/io_large_folios); e=/sys/kernel/tracing/events/readahead/page_cache_async_ra; echo > /sys/kernel/tracing/trace; echo 1 > $e/enable || echo "no such event"
 cmp /dev/shm/h2pack $m/p/f && k=same || k=DIFFERS; echo 0 > $e/enable
+echo $was > $q; echo "blocks found in a larger folio of the disk $(($(cat /sys/module/hammer2/parameters/io_large_folios) - l))"
 echo "the packed file holds $(($(stat -c %b $m/p/f) / 2048)) MiB, is $k, and the disk was asked ahead $(grep "page_cache_async_ra:" /sys/kernel/tracing/trace | grep -cv "dev=$(mountpoint -d $m) \|dev=$(mountpoint -d /) ") times"
 rm -r $m/p /dev/shm/h2pack
 huge() { awk "\$1 == \"thp_file_mapped\" {print \$2}" /proc/vmstat; }
@@ -413,9 +415,10 @@ want "a bad block fails a read of the whole file" 'guest a read of the whole fil
 want "the bad block alone does not read" 'guest blocks as written 1023, wrong 0$'
 want "a block the disk cannot read is lost alone" 'guest beside a lost block as written 1022, wrong 0$'
 want "a disk set to read 16 MiB ahead is read as far" 'guest a disk set to 16384 KiB is read 16384 KiB ahead and is same$'
-want "and another is read 4 MiB ahead" 'guest a disk set to [0-9]{1,4} KiB is read 4096 KiB ahead and is same$'
+want "and another is read 4 MiB ahead" 'guest a disk set to 1024 KiB is read 4096 KiB ahead and is same$'
 want "random pages of a mapping do not bring the whole window" 'guest 16 pages far apart bring ([1-9][0-9]|1[0-4][0-9]) MiB$'
 want "a stream of compressed blocks is read ahead on the disk" 'guest the packed file holds 3[2-4] MiB, is same, and the disk was asked ahead ([3-9]|[1-9][0-9]+) times$'
+want "and each block of it has a folio of its own there" 'guest blocks found in a larger folio of the disk 0$'
 want "umount returned 0" 'guest umount 0$'
 want "rmmod returned 0" 'guest rmmod 0$'
 echo "big-folio: $nc check(s), $nf failed"

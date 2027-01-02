@@ -81,7 +81,7 @@ is no longer true, please report it: that is a bug.
 | `hammer2_savelog.c` | 924 | this port's; the log for small saves behind `-o savelog`, which no BSD tree has: the record, the gate between savers and commits, and the replay. "The save log" in `doc/README.capabilities.md` |
 | `hammer2_mount.h` | 69 | FreeBSD port, carried, with DragonFly's `cluster_fd` restored; `hammer2_chain.c` includes it |
 | `hammer2_xxhash.h` | 344 | ours: the kernel's `xxh64()` under the core's `XXH64` name and HAMMER2's seed |
-| `hammer2_io.c` | 2717 | the block cache: hash and dedup halves carried, the OS half written on the page cache. [Differences](PORT_DIFFERENCES.md). |
+| `hammer2_io.c` | 2723 | the block cache: hash and dedup halves carried, the OS half written on the page cache. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_remote.c` | 7939 | this port's: the server and the client of an element on another host, and the lease. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_os.h` | 2295 | ours, the OS shim |
 | `hammer2_compat.h` | 225 | ours, kernel look-alikes; the BSD `vtype` enum and the `MNT_WAIT` pair, which no Linux header has |

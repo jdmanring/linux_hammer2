@@ -575,6 +575,8 @@ after the correction against 256 before, and a median latency of 27.7 to
 
 A block of file data found in the mapping under the kernel's read-ahead mark
 asks for the next window (`page_cache_async_ra()`), as a file's own read does.
+The folios of that window stay one block large: the kernel's rule makes them
+larger with each call, and a changed block writes back the whole of its folio.
 Without that the disk stood still at the end of each window. Index blocks and
 inodes ask on a miss alone: with the mark a cold listing read 79 % more and took
 as long.

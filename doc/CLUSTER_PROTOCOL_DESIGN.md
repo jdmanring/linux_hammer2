@@ -93,9 +93,9 @@ property the remote element depends on was read:
 | `hammer2_chain.c:1143` | `hammer2_chain_drop_data()` panics "data not NULL" for a chain with data and no `dio`, every type but VOLUME and FREEMAP |
 | `hammer2_chain.c:1489` | `hammer2_chain_unlock()` calls it on every last unlock |
 | `hammer2_chain.c:1331` | `hammer2_chain_load_data()` returns before touching the device when `chain->data` is set or the block part of `data_off` is zero, and reads through `hammer2_io_bread()` otherwise, an I/O error becoming the chain's `EIO` |
-| `hammer2_io.c:2082` | `hammer2_io_bread()` is the read path from a chain to its device; `hammer2_io_new()` is the path for a chain being created, and `load_data` takes it for an `INITIAL` chain |
+| `hammer2_io.c:2088` | `hammer2_io_bread()` is the read path from a chain to its device; `hammer2_io_new()` is the path for a chain being created, and `load_data` takes it for an `INITIAL` chain |
 | `hammer2_io.c:296` | `hammer2_get_volume()` is reached on a dio-hash miss before the dio is allocated, and panics with no volume for the offset; `hpanic` sets the host-wide `hammer2_device_error` |
-| `hammer2_io.c:1993` | `buf`, the no-folio block, is freed at the dio's last drop, and a dirty one is written through `bdev_file`'s mapping first |
+| `hammer2_io.c:1999` | `buf`, the no-folio block, is freed at the dio's last drop, and a dirty one is written through `bdev_file`'s mapping first |
 | `hammer2_synchro.c:3888` | `hammer2_xop_start_except()` with the pass's own index excludes the target element from the source scan |
 | `hammer2_synchro.c:3986` | a pass ends on any collect error but `ENOENT` |
 | `hammer2_vfsops.c:1279` | `hammer2_pfsalloc()` merges every PFS root sharing a `pfs_clid` into one `pmp`, and a later mount joins an existing one |
@@ -636,7 +636,7 @@ hammer2_dev` has none, `hammer2.h:1264-1358`, only `mount_count` and
 - the registration item, only while it runs.
 
 The device's dios are not counted: a dio stays in the hash at its last
-release (`hammer2_io.c:1993-2015`) and is freed by
+release (`hammer2_io.c:1999-2021`) and is freed by
 `hammer2_io_hash_cleanup_all()` in the device's own free, as the block
 device's are at `hammer2_vfsops.c:5175`, so a count on them would hold the
 device forever.
@@ -1000,7 +1000,7 @@ port already has for "the block when the page cache had no folio for it",
 holds it, served by `hammer2_io_data()`.
 
 **The refetch.** `hammer2_io_putblk()` frees `buf` at the dio's last drop
-(`hammer2_io.c:1993-2010`), so a proxy kept past its XOP (the retire's
+(`hammer2_io.c:1999-2016`), so a proxy kept past its XOP (the retire's
 ccache, `ip->cluster` through `hammer2_inode_repoint()`, the registered
 root) has no data, and **a later load refetches**: the device's read looks
 the handle up and issues one request under the bound. The refetch fills the

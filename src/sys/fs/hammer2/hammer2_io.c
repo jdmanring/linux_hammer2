@@ -886,6 +886,12 @@ hammer2_io_readahead(hammer2_io_t *dio)
 		    dio->ra->ra_pages && folio_test_readahead(folio)) {
 			DEFINE_READAHEAD(ractl, NULL, dio->ra, mapping, index);
 
+			/*
+			 * Each such call makes larger folios than the last,
+			 * and a changed block writes back the whole of its
+			 * folio: one block to each.
+			 */
+			dio->ra->order = 0;
 			page_cache_async_ra(&ractl, folio,
 			    dio->psize >> PAGE_SHIFT);
 		}
