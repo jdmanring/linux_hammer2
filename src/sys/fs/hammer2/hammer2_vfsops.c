@@ -3030,9 +3030,10 @@ next_hmp:
 	/*
 	 * Linux: the window ->readahead is handed, and so the number of
 	 * blocks verifying at once; btrfs sets its bdi to the same 4 MiB.
+	 * A disk set to read further ahead is read as far, as under ext4.
 	 */
-	sb->s_bdi->ra_pages = max_t(unsigned long, sb->s_bdi->ra_pages,
-	    SZ_4M >> PAGE_SHIFT);
+	sb->s_bdi->ra_pages = max3(sb->s_bdi->ra_pages, SZ_4M >> PAGE_SHIFT,
+	    file_bdev(hmp->bdev_file)->bd_disk->bdi->ra_pages);
 
 	/* Connect up mount pointers. */
 	hammer2_mount_helper(sb, pmp);
