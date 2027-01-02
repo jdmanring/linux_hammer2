@@ -41103,7 +41103,7 @@ only when its last PFS is unmounted. It does not, since by reading (`hammer2_flu
 - `refused-writes.sh` hid the error of its own damage and, on a disk of 64 KiB sectors, left the disk suspended when the kernel refused its table. Two guests stood still for half an hour. `dmsetup resume` let them go on at once (`p8-notes/hang-sect64/`), so the wait was the test's. The mended script is on the next branch.
 - The job runner counted a control as failed in the expected way though a fault of another kind had ended it. A report of the kernel makes every job unexpected now, unless its line announces one.
 
-**What was run.** The last three fixes came one after another, so a set is named with the newest source it ran: 1 is `69ba3d7e`, 2 `bfb9e50b`, 3 `9dffcf8c`, 4 `52c77f76`, the last change to `src/`.
+**What was run.** The last three fixes came one after another, so a set is named with the newest source it ran: 1 is `69ba3d7e`, 2 `bfb9e50b`, 3 `9dffcf8c`, 4 `52c77f76`. The three read-ahead changes came after it and have a set of their own, 5.
 
 | set | source | result |
 |---|---|---|
@@ -41125,6 +41125,25 @@ What was not as expected, and why:
 | `three-missed` with the module before `52c77f76` | a stop in `hammer2_sync_replace()` | the control of that fix. With it 19 checks, 0 failed |
 | `crash-matrix`, 20 crashes | one cell failed, in one of its two runs | `fsck_hammer2` stops by itself when the damaged header is the newest and lies in zone 0. Both ports recovered the volume, every file readable. Repeated, both torn cells agree in both runs. In the repeat one of the two cuts during a sync from Linux missed its moment, and the script took the miss for a different result; both volumes were recovered whole, and the script now compares the runs that landed |
 | `three-stale`, `nfsd`, `root-boot` | failed checks, or no run | the test, or a file the job lacked. Repeated on the last source: 0 failed |
+
+**The time.** Nine rounds against 1.0.193 on a RAM disk, release kernel, 524 rows, one arm run twice; `p8-notes/speed/owed/v194.txt`. Every round has the sign given here, but one of the nine with 20,000 names.
+
+| operation | 1.0.193 | this version |
+|---|---|---|
+| `sync` of 20,000 new files, one task | 34.7 ms | -64.7 % |
+| `sync` of 80,000, eight tasks | 477 ms | -75.2 % |
+| `sync` after renames, removals and 10,000 or 40,000 empty files | | -55 and -62 % |
+| append and `fdatasync`, 8 and 32 tasks at once | | -21 and -16 % |
+| cold `ls -l` of 10,000 and 20,000 names, by eight and one | | -11 and -6 % |
+
+*One row was slower, and was not published so.* A cold read of a compressed file took 9.7 % longer in 8 of 9 rounds. Two sets of six and four builds between the versions name `4b640993` alone
+(`v194c.txt`, `v194d.txt`, 15 rounds each), which lays a file's blocks one behind the other. The first reading of that was wrong: fewer and larger requests, each copied by one processor. On a disk
+that takes 100 us to a request, where two equal arms lie within 0.3 %, the loss stayed at 8.2 % (`v194e100.txt`). Such a read goes through the device's page cache, whose read-ahead this port asked for
+on a miss alone, so it stopped at the end of each window. Blocks of four parts of a file mixed together had hidden that. `3ced3527` asks at the kernel's mark as well: 7.2 % faster than before `4b640993`
+there (`v194h.txt`), and 25 % faster than 1.0.193 in memory (`v194f.txt`). Its first form did so for index blocks and inodes too and was narrowed: 35 to 44 % more requests in a cold listing, and no time (`v194g.txt`).
+
+`d10883fa`, which gives a file the disk's own window where that is past 4 MiB, was brought forward from the next version. It takes 12 to 14 % off a cold stream by `read` and by a mapping on a disk set to
+8 MiB. It also made random reads through a mapping 7.7 % slower, which `e705c53f` takes back in its second form (`v194i.txt`, `v194j.txt`: +0.1 %).
 
 **Reviews.** Two readers' reports on the last three fixes were thrown out: one had missed a statement that the fix is about, and the other was withdrawn by its author. The third signed off `bfb9e50b` and
 `52c77f76` and confirmed `9dffcf8c`. It left open whether a commit's own loop over the device's blocks can wait for a request that it has not sent. By this port's own reading it cannot: every holder of such a block's lock
