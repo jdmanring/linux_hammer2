@@ -2550,13 +2550,16 @@ hammer2_fault_window(struct vm_fault *vmf)
 	struct address_space *mapping = file->f_mapping;
 	struct file_ra_state *ra = &file->f_ra;
 	const pgoff_t per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
-	const pgoff_t size = round_down(ra->ra_pages, per);
-	pgoff_t index = vmf->pgoff, start = round_down(index, per), end;
+	pgoff_t index = vmf->pgoff, start = round_down(index, per), end, size;
 	loff_t pos = (loff_t)index << PAGE_SHIFT;
 	unsigned short miss = READ_ONCE(ra->mmap_miss);
 	struct folio *folio;
 	unsigned int nofs;
 
+	/* Pages that keep missing are random ones: past 4 MiB a window is waste. */
+	if (miss >= 4 && ra->ra_pages > SZ_4M >> PAGE_SHIFT)
+		ra->ra_pages = SZ_4M >> PAGE_SHIFT;
+	size = round_down(ra->ra_pages, per);
 	if (!fault_flag_allow_retry_first(vmf->flags) ||
 	    (vmf->flags & FAULT_FLAG_RETRY_NOWAIT) || size == 0 ||
 	    (vma->vm_flags & (VM_RAND_READ | VM_HUGEPAGE)) ||

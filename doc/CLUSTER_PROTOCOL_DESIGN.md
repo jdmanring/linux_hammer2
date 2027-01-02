@@ -1415,7 +1415,7 @@ under writeback.
 
 A dispatch-time refusal in the XOP layer was the first shape and is not the
 design. A strategy write ends its folios only inside its storage function
-(`hammer2_strategy.c:5037`, `:5052`, `:5052`), so a refusal before it would
+(`hammer2_strategy.c:5040`, `:5055`, `:5055`), so a refusal before it would
 leave every buffered write under writeback until unmount. The buffered
 writes and attribute changes dispatch no XOP at all (`hammer2_vnops.c`
 starts one at `:130`, `:550`, `:937`, `:1155`, `:1155`, `:3158`, `:3245`,
@@ -1731,7 +1731,7 @@ rather than from the design document alone.
   (`hammer2_vfsops.c:6655`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
-  collect (`hammer2_strategy.c:5010-5012`), an inode sync clears `MODIFIED`
+  collect (`hammer2_strategy.c:5013-5015`), an inode sync clears `MODIFIED`
   and on error only prints (`hammer2_inode.c:2711-2735`), and the unmount's
   three syncs run on any superblock (`hammer2_vfsops.c:6805-6765`). So what
   was dirty when the quorum was lost is flushed to the local media with no
