@@ -371,7 +371,7 @@ missed=0
 for writer in $WRITERS; do
 	for cell in $CELLS; do
 		n=$(grep -c "^$writer $cell " "$rows")
-		v=$(grep "^$writer $cell " "$rows" | cut -d' ' -f4- | sort -u | wc -l)
+		v=$(grep "^$writer $cell .*miss=no" "$rows" | cut -d' ' -f4- | sort -u | wc -l)	# a missed run is no reading to compare
 		m=$(grep "^$writer $cell " "$rows" | grep -c "miss=yes")
 		if [ "$m" = "$n" ]; then
 			echo "  $writer $cell: every one of $n run(s) missed the sync window, no $cell reading"
